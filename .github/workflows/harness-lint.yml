@@ -1,0 +1,89 @@
+name: Agent harness & boundary lint
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".claude/**"
+      - ".agents/**"
+      - ".codex/**"
+      - ".github/**"
+      - "CLAUDE.md"
+      - "AGENTS.md"
+      - "docdag.yaml"
+      - "docs/ADR/**"
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".claude/**"
+      - ".agents/**"
+      - ".codex/**"
+      - ".github/**"
+      - "CLAUDE.md"
+      - "AGENTS.md"
+      - "docdag.yaml"
+      - "docs/ADR/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      DOCDAG_VERSION: "v0.9.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install pytest
+        run: python -m pip install --quiet pytest
+
+      - name: Cache DocDag binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/go/bin/docdag
+          key: docdag-${{ runner.os }}-${{ runner.arch }}-${{ env.DOCDAG_VERSION }}
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Install DocDag
+        run: |
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+          if [ ! -x "$HOME/go/bin/docdag" ]; then
+            go install "github.com/Kaikei-e/DocDag/cmd/docdag@${DOCDAG_VERSION}"
+          fi
+
+      - name: Run harness selfcheck
+        run: python3 scripts/harness/ergoviz-harness selfcheck
+
+      - name: Run worktree hygiene check
+        run: python3 scripts/harness/ergoviz-harness hygiene
+
+      - name: Run harness unit tests
+        run: python3 -m pytest -q tests
+
+      - name: Run workflow safety baseline check
+        run: bash scripts/lint/run.sh workflow-safety

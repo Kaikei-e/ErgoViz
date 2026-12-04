@@ -1,0 +1,19 @@
+docs/internal/
+# Local MCP client settings (absolute personal paths)
+/.mcp.json
+
+# Agent local state (shared rules, skills, and hooks are tracked)
+/.claude/settings.local.json
+/.claude/worktrees/
+/.codex/*
+!/.codex/hooks.json
+.serena/
+
+# Python caches
+__pycache__/
+.pytest_cache/
+
+# MoonBit build output
+target/
+.mooncakes/
+_build/

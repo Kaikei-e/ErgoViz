@@ -1,0 +1,5 @@
+# Local untracked agent settings carried into fresh git worktrees.
+# Shared harness config (.claude/settings.json, .claude/rules/, .claude/skills/,
+# .agents/, .codex/hooks.json) is tracked in git directly.
+.claude/settings.local.json
+.mcp.json

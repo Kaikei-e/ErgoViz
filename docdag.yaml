@@ -1,0 +1,92 @@
+preset: adr
+dir: docs/ADR
+id_width: 6
+
+# ADRs use bare NNNNNN.md filenames without a title slug, so `docdag new`
+# must not append a slug and titles can evolve without renaming IDs.
+filename: "{id}.md"
+
+# Scaffold new ADRs from the repository template instead of DocDag's default.
+template: docs/ADR/template.md
+
+# Restrict status to the four lifecycle states so typos or non-standard values
+# fail validation.
+status_values: [proposed, accepted, superseded, withdrawn]
+
+# Report a cycle closed across the union of supersedes and depends-on, not only
+# within a single edge type.
+acyclic_union: true
+
+# Validate body and frontmatter references to 6-digit ADR IDs (e.g. [[000001]])
+# so dangling ADR links fail validation while non-ADR notes and footnotes pass.
+references:
+  dangling: error
+  pattern: '^(?i)(?:adr-?)?(\d{6})$'
+  scan: [body, frontmatter]
+
+# Enforce the four core H2 headings from docs/ADR/template.md in fixed order so
+# agents and `docdag context` can reliably locate each section.
+sections:
+  required: ["Status", "Context", "Decision", "Consequences"]
+  level: 2
+  ordered: true
+
+# Declared frontmatter schema validated structurally and exposed via
+# `docdag query --format json` (consumed by `ergoviz-harness preflight`).
+fields:
+  title:
+    required: true
+  date:
+    required: true
+  affected_components:
+    type: list
+    required: true
+    min_items: 1
+    one_of:
+      - harness
+      - docs
+      - ci
+      - tooling
+      - repo-wide
+  tags:
+    type: list
+
+# Raise warn-by-default structural findings to error so malformed or unmanaged
+# Markdown files under docs/ADR/ never land.
+structural:
+  missing_frontmatter: error
+  unstructured_supersedes: error
+  unmanaged_file: error
+
+# Restate preset rules so superseded_orphan is an error (a decision retracted
+# without a successor must be withdrawn) and accepted ADRs cannot depend on
+# withdrawn ones. status_drift uses via_inbound so proposed successors do not
+# prematurely mark a standing predecessor as superseded.
+rules:
+  - name: status_drift
+    severity: error
+    when:
+      via_inbound:
+        edge: supersedes
+        attr:
+          status: { subset_of: [accepted, superseded] }
+      attr:
+        status: { not: superseded }
+    message: "has inbound supersedes but status is not superseded"
+  - name: superseded_orphan
+    severity: error
+    when:
+      not_inbound: supersedes
+      attr:
+        status: { eq: superseded }
+    message: "status is superseded but no document supersedes it"
+  - name: accepted_depends_on_withdrawn
+    severity: error
+    when:
+      attr:
+        status: { eq: accepted }
+      via:
+        edge: depends-on
+        attr:
+          status: { eq: withdrawn }
+    message: "accepted document depends on a withdrawn document"
