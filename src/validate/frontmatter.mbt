@@ -55,7 +55,7 @@ fn digit_value(ch : Char) -> Int32 {
 }
 
 ///|
-fn is_six_ascii_digits(s : String) -> Bool {
+fn is_n_ascii_digits(s : String, width : Int32) -> Bool {
   let mut count = 0
   for ch in s {
     if !is_ascii_digit(ch) {
@@ -63,7 +63,115 @@ fn is_six_ascii_digits(s : String) -> Bool {
     }
     count += 1
   }
-  count == 6
+  count == width
+}
+
+///|
+fn effective_id_width(id_width : Int32) -> Int32 {
+  if id_width < 1 || id_width > 12 {
+    6
+  } else {
+    id_width
+  }
+}
+
+///|
+const MAX_DIAG_SUMMARY_ITEMS : Int32 = 16
+
+///|
+const MAX_DIAG_SUMMARY_CODE_UNITS : Int32 = 256
+
+///|
+fn char_utf16_len(ch : Char) -> Int32 {
+  if ch.to_int() > 0xffff {
+    2
+  } else {
+    1
+  }
+}
+
+///|
+fn truncate_utf16_prefix(s : String, max_code_units : Int32) -> String {
+  if max_code_units <= 0 {
+    return ""
+  }
+  let buf = StringBuilder()
+  let mut used : Int32 = 0
+  for ch in s {
+    let w = char_utf16_len(ch)
+    if used + w > max_code_units {
+      break
+    }
+    buf.write_char(ch)
+    used += w
+  }
+  buf.to_string()
+}
+
+///|
+fn format_bounded_summary(
+  items : Array[String],
+  sep : String,
+  trunc_suffix : String,
+) -> String {
+  let sep_len = sep.length()
+  let count = items.length()
+  if count <= MAX_DIAG_SUMMARY_ITEMS {
+    let mut total : Int32 = 0
+    let mut fits = true
+    for i, item in items {
+      let step = (if i > 0 { sep_len } else { 0 }) + item.length()
+      if total + step > MAX_DIAG_SUMMARY_CODE_UNITS {
+        fits = false
+        break
+      }
+      total += step
+    }
+    if fits {
+      let buf = StringBuilder()
+      for i, item in items {
+        if i > 0 {
+          buf.write_string(sep)
+        }
+        buf.write_string(item)
+      }
+      return buf.to_string()
+    }
+  }
+  let budget = MAX_DIAG_SUMMARY_CODE_UNITS - trunc_suffix.length()
+  let limit = if count < MAX_DIAG_SUMMARY_ITEMS {
+    count
+  } else {
+    MAX_DIAG_SUMMARY_ITEMS
+  }
+  let buf = StringBuilder()
+  let mut used : Int32 = 0
+  for i = 0; i < limit; i = i + 1 {
+    let item = items[i]
+    let step = (if i > 0 { sep_len } else { 0 }) + item.length()
+    if used + step > budget {
+      if i == 0 {
+        buf.write_string(
+          truncate_utf16_prefix(item, MAX_DIAG_SUMMARY_CODE_UNITS - 3),
+        )
+        buf.write_string("...")
+        return buf.to_string()
+      }
+      break
+    }
+    if i > 0 {
+      buf.write_string(sep)
+    }
+    buf.write_string(item)
+    used += step
+  }
+  buf.write_string(trunc_suffix)
+  buf.to_string()
+}
+
+///|
+fn format_allowed_statuses(allowed : Array[String]) -> String {
+  format_bounded_summary(allowed, ", ", ", ...")
 }
 
 ///|
@@ -284,6 +392,7 @@ fn validate_edge_list(
   key_name : String,
   val : @yaml.YamlValue,
   val_span : @yaml.YamlSpan,
+  id_width : Int32,
   diags : Array[@ir.Diagnostic],
 ) -> Array[String] {
   let result : Array[String] = []
@@ -295,14 +404,14 @@ fn validate_edge_list(
           "E_FM_INVALID_EDGE",
           val_span.line,
           val_span.col,
-          "Frontmatter '\{key_name}' must be a non-empty list of 6-digit ADR IDs",
+          "Frontmatter '\{key_name}' must be a non-empty list of \{id_width}-digit ADR IDs",
         )
         return result
       }
       for item in items {
         match item.value {
           @yaml.YamlValue::Scalar(s) =>
-            if is_six_ascii_digits(s) {
+            if is_n_ascii_digits(s, id_width) {
               result.push(s)
             } else {
               push_plane1(
@@ -310,7 +419,7 @@ fn validate_edge_list(
                 "E_FM_INVALID_EDGE",
                 item.span.line,
                 item.span.col,
-                "Invalid ADR ID '\{s}' in '\{key_name}': expected 6 ASCII digits",
+                "Invalid ADR ID '\{s}' in '\{key_name}': expected \{id_width} ASCII digits",
               )
             }
           _ =>
@@ -319,7 +428,7 @@ fn validate_edge_list(
               "E_FM_INVALID_EDGE",
               item.span.line,
               item.span.col,
-              "Each entry in '\{key_name}' must be a 6-digit ADR ID string",
+              "Each entry in '\{key_name}' must be a \{id_width}-digit ADR ID string",
             )
         }
       }
@@ -330,15 +439,119 @@ fn validate_edge_list(
         "E_FM_INVALID_EDGE",
         val_span.line,
         val_span.col,
-        "Frontmatter '\{key_name}' must be a non-empty list of 6-digit ADR IDs",
+        "Frontmatter '\{key_name}' must be a non-empty list of \{id_width}-digit ADR IDs",
       )
   }
   result
 }
 
 ///|
+fn invalid_field_diag_code(field_name : String) -> String {
+  match field_name {
+    "affected_components" => "E_FM_INVALID_COMPONENTS"
+    "tags" => "E_FM_INVALID_TAGS"
+    _ => "E_FM_INVALID_FIELD"
+  }
+}
+
+///|
+fn missing_field_diag_code(field_name : String) -> String {
+  match field_name {
+    "affected_components" => "E_FM_MISSING_COMPONENTS"
+    _ => "E_FM_MISSING_FIELD"
+  }
+}
+
+///|
+fn validate_declared_field(
+  spec : @ir.FieldSpec,
+  val : @yaml.YamlValue,
+  val_span : @yaml.YamlSpan,
+  diags : Array[@ir.Diagnostic],
+) -> Array[String] {
+  let code = invalid_field_diag_code(spec.name)
+  let values : Array[String] = []
+  if spec.is_list {
+    match val {
+      @yaml.YamlValue::Sequence(items) => {
+        if items.length() < spec.min_items {
+          push_plane1(
+            diags,
+            code,
+            val_span.line,
+            val_span.col,
+            "Frontmatter '\{spec.name}' must contain at least \{spec.min_items} non-empty entries",
+          )
+        }
+        for item in items {
+          match item.value {
+            @yaml.YamlValue::Scalar(s) => {
+              let trimmed = trim_ws(s)
+              if trimmed.is_empty() {
+                push_plane1(
+                  diags,
+                  code,
+                  item.span.line,
+                  item.span.col,
+                  "Frontmatter '\{spec.name}' entries must be non-empty strings",
+                )
+              } else {
+                values.push(trimmed)
+              }
+            }
+            _ =>
+              push_plane1(
+                diags,
+                code,
+                item.span.line,
+                item.span.col,
+                "Frontmatter '\{spec.name}' entries must be scalar strings",
+              )
+          }
+        }
+      }
+      _ =>
+        push_plane1(
+          diags,
+          code,
+          val_span.line,
+          val_span.col,
+          "Frontmatter '\{spec.name}' must be a list of strings",
+        )
+    }
+  } else {
+    match val {
+      @yaml.YamlValue::Scalar(s) => {
+        let trimmed = trim_ws(s)
+        if spec.required && trimmed.is_empty() {
+          push_plane1(
+            diags,
+            code,
+            val_span.line,
+            val_span.col,
+            "Frontmatter '\{spec.name}' must be a non-empty string",
+          )
+        } else if !trimmed.is_empty() {
+          values.push(trimmed)
+        }
+      }
+      _ =>
+        push_plane1(
+          diags,
+          code,
+          val_span.line,
+          val_span.col,
+          "Frontmatter '\{spec.name}' must be a scalar string",
+        )
+    }
+  }
+  values
+}
+
+///|
 fn validate_frontmatter(
   fm_text : String,
+  schema : @ir.CorpusSchema,
   diags : Array[@ir.Diagnostic],
 ) -> @ir.Frontmatter? {
   let root = match @yaml.parse_yaml(fm_text, base_line=2, base_col=1) {
@@ -373,15 +586,26 @@ fn validate_frontmatter(
   }
 
   let before_errs = diags.length()
+  let id_width = effective_id_width(schema.id_width)
+  let edge_key_set : Map[String, Bool] = Map([])
+  for edge_key in schema.edge_keys {
+    edge_key_set[edge_key] = true
+  }
+  let field_spec_map : Map[String, @ir.FieldSpec] = Map([])
+  for spec in schema.field_specs {
+    if !field_spec_map.contains(spec.name) {
+      field_spec_map[spec.name] = spec
+    }
+  }
   let mut title_opt : String? = None
   let mut has_title = false
   let mut date_opt : String? = None
   let mut has_date = false
   let mut status_opt : @ir.AdrStatus? = None
   let mut has_status = false
-  let mut has_components = false
-  let affected_components : Array[String] = []
-  let tags : Array[String] = []
+  let seen_fields : Map[String, Bool] = Map([])
+  let mut affected_components : Array[String] = []
+  let mut tags : Array[String] = []
   let mut depends_on : Array[String] = []
   let mut supersedes : Array[String] = []
 
@@ -389,6 +613,7 @@ fn validate_frontmatter(
     match kv.key {
       "title" => {
         has_title = true
+        seen_fields["title"] = true
         match kv.value {
           @yaml.YamlValue::Scalar(s) => {
             let trimmed = trim_ws(s)
@@ -416,6 +641,7 @@ fn validate_frontmatter(
       }
       "date" => {
         has_date = true
+        seen_fields["date"] = true
         match kv.value {
           @yaml.YamlValue::Scalar(s) =>
             if is_valid_gregorian_date(s) {
@@ -443,16 +669,18 @@ fn validate_frontmatter(
         has_status = true
         match kv.value {
           @yaml.YamlValue::Scalar(s) =>
-            match @ir.AdrStatus::parse(s) {
+            match @ir.AdrStatus::parse_with_allowed(s, schema.status_values) {
               Some(st) => status_opt = Some(st)
-              None =>
+              None => {
+                let allowed_desc = format_allowed_statuses(schema.status_values)
                 push_plane1(
                   diags,
                   "E_FM_INVALID_STATUS",
                   kv.value_span.line,
                   kv.value_span.col,
-                  "Invalid frontmatter 'status' value '\{s}': expected proposed, accepted, superseded, or withdrawn",
+                  "Invalid frontmatter 'status' value '\{s}': expected one of \{allowed_desc}",
                 )
+              }
             }
           _ =>
             push_plane1(
@@ -464,116 +692,46 @@ fn validate_frontmatter(
             )
         }
       }
-      "affected_components" => {
-        has_components = true
-        match kv.value {
-          @yaml.YamlValue::Sequence(items) =>
-            if items.is_empty() {
+      key =>
+        if edge_key_set.contains(key) {
+          let edges = validate_edge_list(
+            key,
+            kv.value,
+            kv.value_span,
+            id_width,
+            diags,
+          )
+          if key == "depends-on" {
+            depends_on = edges
+          } else if key == "supersedes" {
+            supersedes = edges
+          }
+        } else {
+          match field_spec_map.get(key) {
+            Some(spec) => {
+              seen_fields[key] = true
+              let vals = validate_declared_field(
+                spec,
+                kv.value,
+                kv.value_span,
+                diags,
+              )
+              if key == "affected_components" {
+                affected_components = vals
+              } else if key == "tags" {
+                tags = vals
+              }
+            }
+            None =>
               push_plane1(
                 diags,
-                "E_FM_INVALID_COMPONENTS",
-                kv.value_span.line,
-                kv.value_span.col,
-                "Frontmatter 'affected_components' must contain at least one non-empty component name",
+                "E_FM_UNKNOWN_KEY",
+                kv.key_span.line,
+                kv.key_span.col,
+                "Unknown frontmatter key '\{key}'",
               )
-            } else {
-              for item in items {
-                match item.value {
-                  @yaml.YamlValue::Scalar(s) => {
-                    let trimmed = trim_ws(s)
-                    if trimmed.is_empty() {
-                      push_plane1(
-                        diags,
-                        "E_FM_INVALID_COMPONENTS",
-                        item.span.line,
-                        item.span.col,
-                        "Frontmatter 'affected_components' entries must be non-empty strings",
-                      )
-                    } else {
-                      affected_components.push(trimmed)
-                    }
-                  }
-                  _ =>
-                    push_plane1(
-                      diags,
-                      "E_FM_INVALID_COMPONENTS",
-                      item.span.line,
-                      item.span.col,
-                      "Frontmatter 'affected_components' entries must be scalar strings",
-                    )
-                }
-              }
-            }
-          _ =>
-            push_plane1(
-              diags,
-              "E_FM_INVALID_COMPONENTS",
-              kv.value_span.line,
-              kv.value_span.col,
-              "Frontmatter 'affected_components' must be a list of non-empty strings",
-            )
+          }
         }
-      }
-      "tags" =>
-        match kv.value {
-          @yaml.YamlValue::Sequence(items) =>
-            for item in items {
-              match item.value {
-                @yaml.YamlValue::Scalar(s) => {
-                  let trimmed = trim_ws(s)
-                  if trimmed.is_empty() {
-                    push_plane1(
-                      diags,
-                      "E_FM_INVALID_TAGS",
-                      item.span.line,
-                      item.span.col,
-                      "Frontmatter 'tags' entries must be non-empty strings",
-                    )
-                  } else {
-                    tags.push(trimmed)
-                  }
-                }
-                _ =>
-                  push_plane1(
-                    diags,
-                    "E_FM_INVALID_TAGS",
-                    item.span.line,
-                    item.span.col,
-                    "Frontmatter 'tags' entries must be scalar strings",
-                  )
-              }
-            }
-          _ =>
-            push_plane1(
-              diags,
-              "E_FM_INVALID_TAGS",
-              kv.value_span.line,
-              kv.value_span.col,
-              "Frontmatter 'tags' must be a list of strings",
-            )
-        }
-      "depends-on" =>
-        depends_on = validate_edge_list(
-          "depends-on",
-          kv.value,
-          kv.value_span,
-          diags,
-        )
-      "supersedes" =>
-        supersedes = validate_edge_list(
-          "supersedes",
-          kv.value,
-          kv.value_span,
-          diags,
-        )
-      _ =>
-        push_plane1(
-          diags,
-          "E_FM_UNKNOWN_KEY",
-          kv.key_span.line,
-          kv.key_span.col,
-          "Unknown frontmatter key '\{kv.key}'",
-        )
     }
   }
 
@@ -604,14 +762,24 @@ fn validate_frontmatter(
       "Missing required frontmatter key 'status'",
     )
   }
-  if !has_components {
-    push_plane1(
-      diags,
-      "E_FM_MISSING_COMPONENTS",
-      root.span.line,
-      root.span.col,
-      "Missing required frontmatter key 'affected_components'",
-    )
+  let checked_specs : Map[String, Bool] = Map([])
+  for spec in schema.field_specs {
+    if checked_specs.contains(spec.name) {
+      continue
+    }
+    checked_specs[spec.name] = true
+    if spec.name == "title" || spec.name == "date" || spec.name == "status" {
+      continue
+    }
+    if spec.required && !seen_fields.contains(spec.name) {
+      push_plane1(
+        diags,
+        missing_field_diag_code(spec.name),
+        root.span.line,
+        root.span.col,
+        "Missing required frontmatter key '\{spec.name}'",
+      )
+    }
   }
 
   if diags.length() > before_errs {

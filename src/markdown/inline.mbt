@@ -293,13 +293,23 @@ fn build_code_span_content(
 }
 
 ///|
+fn clamp_id_width(id_width : Int32) -> Int32 {
+  if id_width < 1 || id_width > 12 {
+    6
+  } else {
+    id_width
+  }
+}
+
+///|
 /// Checks if `chars[i..]` is a closed `[[...]]` DocDag wikilink token.
-/// Returns `Some((close_end, is_valid_6_digits, inner_or_raw))` where
-/// `close_end` is the index immediately after `]]`.
+/// Returns `Some((close_end, is_valid_id))` where `close_end` is the index
+/// immediately after `]]`.
 fn match_wikilink(
   chars : Array[LocatedChar],
   i : Int32,
   end : Int32,
+  id_width : Int32,
 ) -> (Int32, Bool)? {
   if i + 3 >= end || chars[i].ch != '[' || chars[i + 1].ch != '[' {
     return None
@@ -309,7 +319,7 @@ fn match_wikilink(
     let ch = chars[j].ch
     if ch == ']' && j + 1 < end && chars[j + 1].ch == ']' {
       let inner_len = j - (i + 2)
-      let mut valid = inner_len == 6
+      let mut valid = inner_len == id_width
       if valid {
         let mut k = i + 2
         while k < j {
@@ -561,6 +571,7 @@ fn parse_inlines_located(
   allow_links : Bool,
   refs : Array[String],
   invalid_refs : Array[InvalidAdrRef],
+  id_width : Int32,
 ) -> Array[@ir.Inline] {
   let out : Array[@ir.Inline] = []
   let text_buf = StringBuilder()
@@ -623,7 +634,7 @@ fn parse_inlines_located(
       i + 1 < end &&
       chars[i + 1].ch == '[' &&
       i + 3 <= last_close_bracket {
-      match match_wikilink(chars, i, end) {
+      match match_wikilink(chars, i, end, id_width) {
         Some((close_end, true)) => {
           flush_text(text_buf, out)
           let id = slice_to_string(chars, i + 2, close_end - 2)
@@ -664,6 +675,7 @@ fn parse_inlines_located(
             false,
             refs,
             invalid_refs,
+            id_width,
           )
           out.push(@ir.Inline::Link(text=label, url~))
           i = close_paren + 1
@@ -709,6 +721,7 @@ fn parse_inlines_located(
                 allow_links,
                 refs,
                 invalid_refs,
+                id_width,
               )
               out.push(@ir.Inline::Strong([@ir.Inline::Emphasis(inner)]))
               i = after_close
@@ -744,6 +757,7 @@ fn parse_inlines_located(
                         allow_links,
                         refs,
                         invalid_refs,
+                        id_width,
                       )
                       out.push(@ir.Inline::Emphasis(inner))
                       i = after_close
@@ -778,6 +792,7 @@ fn parse_inlines_located(
                         allow_links,
                         refs,
                         invalid_refs,
+                        id_width,
                       )
                       out.push(@ir.Inline::Strong(inner))
                       i = after_close
@@ -812,6 +827,7 @@ fn parse_inlines_located(
                         allow_links,
                         refs,
                         invalid_refs,
+                        id_width,
                       )
                       out.push(@ir.Inline::Emphasis(inner))
                       i = after_close
@@ -846,6 +862,7 @@ fn parse_inlines_located(
                   allow_links,
                   refs,
                   invalid_refs,
+                  id_width,
                 )
                 out.push(@ir.Inline::Strong(inner))
                 i = after_close
@@ -874,6 +891,7 @@ fn parse_inlines_located(
                   allow_links,
                   refs,
                   invalid_refs,
+                  id_width,
                 )
                 out.push(@ir.Inline::Emphasis(inner))
                 i = after_close
@@ -911,6 +929,7 @@ fn parse_inlines_root(
   chars : Array[LocatedChar],
   refs : Array[String],
   invalid_refs : Array[InvalidAdrRef],
+  id_width : Int32,
 ) -> Array[@ir.Inline] {
   if chars.is_empty() {
     return []
@@ -925,19 +944,23 @@ fn parse_inlines_root(
     true,
     refs,
     invalid_refs,
+    id_width,
   )
 }
 
 ///|
-/// Parses inline Markdown constructs and DocDag `[[NNNNNN]]` references.
+/// Parses inline Markdown constructs and DocDag `[[...]]` references of exact
+/// width `id_width` (defaults to `6`; values outside `1..=12` clamp to `6`).
 pub fn parse_inlines(
   text : String,
   line~ : Int32 = 1,
   base_col~ : Int32 = 1,
+  id_width~ : Int32 = 6,
 ) -> (Array[@ir.Inline], Array[String], Array[InvalidAdrRef]) {
+  let effective_width = clamp_id_width(id_width)
   let chars = string_to_located(text, line, base_col)
   let refs : Array[String] = []
   let invalid_refs : Array[InvalidAdrRef] = []
-  let inlines = parse_inlines_root(chars, refs, invalid_refs)
+  let inlines = parse_inlines_root(chars, refs, invalid_refs, effective_width)
   (inlines, refs, invalid_refs)
 }

@@ -892,3 +892,153 @@ test "nested lists, placeholder Unknowns, table Unknowns badge, and hardened mai
     contains_str(table_body, "<span class=\"ev-count-badge\">2</span>"),
   )
 }
+
+///|
+fn ergoviz_config_yaml() -> String {
+  (
+    #|preset: adr
+    #|dir: docs/ADR
+    #|id_width: 6
+    #|filename: "{id}.md"
+    #|template: docs/ADR/template.md
+    #|status_values: [proposed, accepted, superseded, withdrawn]
+    #|acyclic_union: true
+    #|references:
+    #|  dangling: error
+    #|  pattern: '^(?i)(?:adr-?)?(\d{6})$'
+    #|  scan: [body, frontmatter]
+    #|sections:
+    #|  required: ["Status", "Context", "Decision", "Consequences"]
+    #|  level: 2
+    #|  ordered: true
+    #|fields:
+    #|  title:
+    #|    required: true
+    #|  date:
+    #|    required: true
+    #|  affected_components:
+    #|    type: list
+    #|    required: true
+    #|    min_items: 1
+    #|    one_of: [compiler, harness, docs, ci, tooling, repo-wide]
+    #|  tags:
+    #|    type: list
+    #|structural:
+    #|  missing_frontmatter: error
+    #|rules:
+    #|  - name: status_drift
+    #|    severity: error
+    #|    when:
+    #|      via_inbound:
+    #|        edge: supersedes
+    #|        attr:
+    #|          status: { subset_of: [accepted, superseded] }
+    #|      attr:
+    #|        status: { not: superseded }
+    #|    message: "has inbound supersedes but status is not superseded"
+    #|
+  )
+}
+
+///|
+test "compile_with_config parity between compile, empty config, and ErgoViz docdag.yaml" {
+  let src = base_valid_adr()
+  let opts = @ir.RenderOptions::default()
+  let baseline = match @compiler.compile(src, opts) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  let empty_cfg_out = match @compiler.compile_with_config(src, "", opts) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  let ergoviz_cfg_out = match
+    @compiler.compile_with_config(src, ergoviz_config_yaml(), opts) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  assert_eq(empty_cfg_out, baseline)
+  assert_eq(ergoviz_cfg_out, baseline)
+
+  // Explicit two-layer schema pipeline matches compile_with_config byte-for-byte.
+  let schema = match @compiler.parse_docdag_schema(ergoviz_config_yaml()) {
+    Ok(s) => s
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  let ir = match @compiler.parse_and_validate_with_schema(src, schema) {
+    Ok(d) => d
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  let via_schema = match @compiler.compile_with_schema(src, schema, opts) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  assert_eq(@compiler.render_html(ir, opts), baseline)
+  assert_eq(via_schema, baseline)
+}
+
+///|
+test "compile_with_config compiles 4-digit Japanese ADR and safely escapes custom status XSS" {
+  let jp_cfg =
+    #|preset: adr
+    #|id_width: 4
+    #|status_values:
+    #|  - accepted
+    #|  - "draft\" onclick=\"alert(1)\"><script>evil()</script>"
+    #|sections:
+    #|  required:
+    #|    - "ステータス|Status"
+    #|    - "コンテキスト|背景"
+    #|    - "決定"
+    #|    - "影響とトレードオフ|帰結"
+    #|  level: 2
+    #|  ordered: true
+  let jp_adr =
+    #|---
+    #|title: 外部リポジトリの4桁ADR
+    #|date: 2026-06-15
+    #|status: "draft\" onclick=\"alert(1)\"><script>evil()</script>"
+    #|depends-on: ["0049"]
+    #|---
+    #|## ステータス
+    #|Draft
+    #|## 背景
+    #|前提は [[0049]] を参照。
+    #|## 決定
+    #|設定注入を使う。
+    #|## 影響とトレードオフ
+    #|### 未確認
+    #|- 長文日本語の折り返し確認。
+    #|### 決定を覆す条件
+    #|- 遅延が 100ms を超えた場合。
+  let html = match
+    @compiler.compile_with_config(jp_adr, jp_cfg, @ir.RenderOptions::default()) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  let body = extract_body(html)
+  assert_true(contains_str(body, "ev-badge-status ev-status-custom"))
+  assert_true(
+    contains_str(
+      body, "&quot; onclick=&quot;alert(1)&quot;&gt;&lt;script&gt;evil()&lt;/script&gt;",
+    ),
+  )
+  assert_false(contains_ci(html, "<script"))
+  assert_false(contains_ci(body, "onclick=\"alert(1)"))
+  assert_true(contains_str(body, "[[0049]]"))
+  assert_true(contains_str(body, "ev-unknowns-active"))
+  assert_true(contains_str(body, "ev-revisit-card"))
+  assert_true(contains_str(body, "遅延が 100ms を超えた場合。"))
+
+  // Invalid config fails closed without producing HTML.
+  match
+    @compiler.compile_with_config(
+      jp_adr,
+      "preset: spec\n",
+      @ir.RenderOptions::default(),
+    ) {
+    Ok(_) => fail("expected E_CONFIG_UNSUPPORTED_PRESET")
+    Err(diags) =>
+      assert_true(has_diag_code(diags, "E_CONFIG_UNSUPPORTED_PRESET"))
+  }
+}

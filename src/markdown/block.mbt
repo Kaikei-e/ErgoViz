@@ -156,6 +156,7 @@ priv struct BlockParseState {
   mut unclosed_fence : @ir.Span?
   refs : Array[String]
   invalid_refs : Array[InvalidAdrRef]
+  id_width : Int32
 }
 
 ///|
@@ -723,7 +724,12 @@ fn parse_list_block(
       return
     }
     let joined = join_located_lines(cur_para_lines)
-    let parsed = parse_inlines_root(joined, state.refs, state.invalid_refs)
+    let parsed = parse_inlines_root(
+      joined,
+      state.refs,
+      state.invalid_refs,
+      state.id_width,
+    )
     if !cur_inlines_set && cur_children.is_empty() {
       cur_inlines = parsed
       cur_inlines_set = true
@@ -962,8 +968,13 @@ fn parse_list_block(
 }
 
 ///|
-/// Parses an ADR Markdown body into structured blocks and DocDag references.
-pub fn parse_markdown(body : String, base_line~ : Int32 = 1) -> ParsedMarkdown {
+/// Parses an ADR Markdown body into structured blocks and DocDag references of
+/// exact width `id_width` (defaults to `6`; values `< 1` clamp to `6`).
+pub fn parse_markdown(
+  body : String,
+  base_line~ : Int32 = 1,
+  id_width~ : Int32 = 6,
+) -> ParsedMarkdown {
   let lines = split_normalized_lines(body)
   let total = lines.length()
   let blocks : Array[RawBlock] = []
@@ -971,6 +982,7 @@ pub fn parse_markdown(body : String, base_line~ : Int32 = 1) -> ParsedMarkdown {
     unclosed_fence: None,
     refs: [],
     invalid_refs: [],
+    id_width: clamp_id_width(id_width),
   }
 
   let mut i = 0
@@ -1000,7 +1012,12 @@ pub fn parse_markdown(body : String, base_line~ : Int32 = 1) -> ParsedMarkdown {
     match parse_atx_heading(chars) {
       Some((level, raw_text, content_s, content_e, open_pos)) => {
         let loc = slice_to_located(chars, content_s, content_e, line_num)
-        let text = parse_inlines_root(loc, state.refs, state.invalid_refs)
+        let text = parse_inlines_root(
+          loc,
+          state.refs,
+          state.invalid_refs,
+          state.id_width,
+        )
         blocks.push(
           RawBlock::Heading(level~, text~, raw_text~, span={
             line: line_num,
@@ -1060,7 +1077,14 @@ pub fn parse_markdown(body : String, base_line~ : Int32 = 1) -> ParsedMarkdown {
         let col_count = header_cells.length()
         let headers : Array[Array[@ir.Inline]] = []
         for cell in header_cells {
-          headers.push(parse_inlines_root(cell, state.refs, state.invalid_refs))
+          headers.push(
+            parse_inlines_root(
+              cell,
+              state.refs,
+              state.invalid_refs,
+              state.id_width,
+            ),
+          )
         }
         let rows : Array[Array[Array[@ir.Inline]]] = []
         let table_span : @ir.Span = { line: line_num, col: table_pos + 1, }
@@ -1089,7 +1113,12 @@ pub fn parse_markdown(body : String, base_line~ : Int32 = 1) -> ParsedMarkdown {
                 if c < raw_cells.length() {
                   let cell = raw_cells[c]
                   row.push(
-                    parse_inlines_root(cell, state.refs, state.invalid_refs),
+                    parse_inlines_root(
+                      cell,
+                      state.refs,
+                      state.invalid_refs,
+                      state.id_width,
+                    ),
                   )
                 } else {
                   row.push([])
@@ -1119,7 +1148,12 @@ pub fn parse_markdown(body : String, base_line~ : Int32 = 1) -> ParsedMarkdown {
       i += 1
     }
     let joined = join_located_lines(para_lines)
-    let inlines = parse_inlines_root(joined, state.refs, state.invalid_refs)
+    let inlines = parse_inlines_root(
+      joined,
+      state.refs,
+      state.invalid_refs,
+      state.id_width,
+    )
     blocks.push(RawBlock::Paragraph(inlines~, span=para_span))
   }
 

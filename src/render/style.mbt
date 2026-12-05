@@ -131,6 +131,12 @@ const BUILTIN_CSS : String =
   #|  border-color: var(--ev-border-strong);
   #|}
   #|
+  #|.ev-status-custom {
+  #|  background: var(--ev-surface-alt);
+  #|  color: var(--ev-text);
+  #|  border-color: var(--ev-border-strong);
+  #|}
+  #|
   #|.ev-date {
   #|  color: var(--ev-text-muted);
   #|  font-family: var(--ev-font-mono);

@@ -149,6 +149,82 @@ test "AdrStatus::as_str and parse enforce closed lowercase vocabulary" {
 }
 
 ///|
+test "AdrStatus::Custom and parse_with_allowed handle standard and custom vocabularies" {
+  let default_allowed = ["proposed", "accepted", "superseded", "withdrawn"]
+  assert_eq(
+    @ir.AdrStatus::parse_with_allowed("proposed", default_allowed),
+    Some(@ir.AdrStatus::Proposed),
+  )
+  assert_eq(
+    @ir.AdrStatus::parse_with_allowed("accepted", default_allowed),
+    Some(@ir.AdrStatus::Accepted),
+  )
+  assert_eq(
+    @ir.AdrStatus::parse_with_allowed("superseded", default_allowed),
+    Some(@ir.AdrStatus::Superseded),
+  )
+  assert_eq(
+    @ir.AdrStatus::parse_with_allowed("withdrawn", default_allowed),
+    Some(@ir.AdrStatus::Withdrawn),
+  )
+  assert_eq(@ir.AdrStatus::parse_with_allowed("draft", default_allowed), None)
+
+  let custom_allowed = ["draft", "accepted", "deprecated"]
+  assert_eq(
+    @ir.AdrStatus::parse_with_allowed("accepted", custom_allowed),
+    Some(@ir.AdrStatus::Accepted),
+  )
+  assert_eq(
+    @ir.AdrStatus::parse_with_allowed("draft", custom_allowed),
+    Some(@ir.AdrStatus::Custom("draft")),
+  )
+  assert_eq(
+    @ir.AdrStatus::parse_with_allowed("deprecated", custom_allowed),
+    Some(@ir.AdrStatus::Custom("deprecated")),
+  )
+  // Standard value excluded from custom allowed list must be rejected.
+  assert_eq(@ir.AdrStatus::parse_with_allowed("proposed", custom_allowed), None)
+  assert_eq(
+    @ir.AdrStatus::parse_with_allowed("withdrawn", custom_allowed),
+    None,
+  )
+  assert_eq(@ir.AdrStatus::parse_with_allowed("draft", []), None)
+
+  assert_eq(@ir.AdrStatus::Custom("in-review").as_str(), "in-review")
+  assert_eq(@ir.AdrStatus::parse("draft"), None)
+}
+
+///|
+test "CorpusSchema::default_profile_a matches exact ErgoViz Profile A defaults" {
+  let schema = @ir.CorpusSchema::default_profile_a()
+  assert_eq(schema.id_width, 6)
+  assert_eq(schema.status_values, [
+    "proposed", "accepted", "superseded", "withdrawn",
+  ])
+  assert_eq(schema.field_specs, [
+    { name: "title", required: true, is_list: false, min_items: 0, },
+    { name: "date", required: true, is_list: false, min_items: 0, },
+    {
+      name: "affected_components",
+      required: true,
+      is_list: true,
+      min_items: 1,
+    },
+    { name: "tags", required: false, is_list: true, min_items: 0, },
+  ])
+  assert_eq(schema.edge_keys, ["depends-on", "supersedes"])
+  assert_eq(schema.section_level, 2)
+  assert_eq(schema.sections_ordered, true)
+  assert_eq(schema.required_sections, [
+    ["Status"],
+    ["Context"],
+    ["Decision"],
+    ["Consequences"],
+  ])
+  assert_eq(schema, @ir.CorpusSchema::default_profile_a())
+}
+
+///|
 test "CompareRating::parse, rank, and raw_label preserve exact surface tokens" {
   assert_eq(
     @ir.CompareRating::parse("低"),

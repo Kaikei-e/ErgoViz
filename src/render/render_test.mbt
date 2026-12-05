@@ -1235,3 +1235,34 @@ test "render_html handles tree size/depth fallbacks, unknown-cell-only salience,
   assert_true(edge_body.contains("<code class=\"ev-inline-code\">V1</code>"))
   assert_eq(count_substr(edge_body, "<h1"), 1)
 }
+
+///|
+test "render_html renders AdrStatus::Custom with fixed ev-status-custom class and XSS escaping" {
+  assert_true(@render.builtin_stylesheet().contains(".ev-status-custom"))
+
+  let draft_doc = minimal_doc(
+    frontmatter=sample_frontmatter(status=@ir.AdrStatus::Custom("draft")),
+  )
+  let draft_html = @render.render_html(draft_doc, @ir.RenderOptions::default())
+  assert_no_forbidden_patterns(draft_html)
+  assert_true(
+    body_of(draft_html).contains(
+      "<span class=\"ev-badge-status ev-status-custom\">draft</span>",
+    ),
+  )
+
+  let xss_status = "\" onclick=\"alert(1)\"><script>evil()</script>"
+  let xss_doc = minimal_doc(
+    frontmatter=sample_frontmatter(status=@ir.AdrStatus::Custom(xss_status)),
+  )
+  let xss_html = @render.render_html(xss_doc, @ir.RenderOptions::default())
+  assert_no_forbidden_patterns(xss_html)
+  let xss_body = body_of(xss_html)
+  assert_true(
+    xss_body.contains(
+      "<span class=\"ev-badge-status ev-status-custom\">&quot; onclick=&quot;alert(1)&quot;&gt;&lt;script&gt;evil()&lt;/script&gt;</span>",
+    ),
+  )
+  assert_false(xss_body.contains("<script>"))
+  assert_false(xss_body.contains("onclick=\"alert(1)"))
+}

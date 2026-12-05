@@ -246,24 +246,196 @@ fn convert_raw_block(
 }
 
 ///|
-fn classify_h2(raw_text : String) -> (@ir.SectionKind, Int32) {
+fn classify_section_kind(raw_text : String) -> @ir.SectionKind {
   match raw_text {
-    "Status" => (@ir.SectionKind::Status, 0)
-    "Context" => (@ir.SectionKind::Context, 1)
-    "Decision" => (@ir.SectionKind::Decision, 2)
-    "Consequences" => (@ir.SectionKind::Consequences, 3)
-    _ => (@ir.SectionKind::Other(raw_text), -1)
+    "Status" | "ステータス" => @ir.SectionKind::Status
+    "Context" | "コンテキスト" => @ir.SectionKind::Context
+    "Decision" | "決定" => @ir.SectionKind::Decision
+    "Consequences" | "影響とトレードオフ" | "帰結" =>
+      @ir.SectionKind::Consequences
+    _ => @ir.SectionKind::Other(raw_text)
   }
 }
 
 ///|
-fn required_section_name(ord : Int32) -> String {
-  match ord {
-    0 => "Status"
-    1 => "Context"
-    2 => "Decision"
-    _ => "Consequences"
+fn format_section_alts_limited(
+  alts : Array[String],
+  max_code_units : Int32,
+) -> (String, Bool) {
+  let mut total : Int32 = 0
+  let mut fits = true
+  for i, alt in alts {
+    let step = (if i > 0 { 1 } else { 0 }) + alt.length()
+    if total + step > max_code_units {
+      fits = false
+      break
+    }
+    total += step
   }
+  if fits {
+    let buf = StringBuilder()
+    for i, alt in alts {
+      if i > 0 {
+        buf.write_char('|')
+      }
+      buf.write_string(alt)
+    }
+    return (buf.to_string(), false)
+  }
+  let budget = max_code_units - 3
+  let buf = StringBuilder()
+  let mut used : Int32 = 0
+  for i, alt in alts {
+    let sep_len = if i > 0 { 1 } else { 0 }
+    if used + sep_len + alt.length() <= budget {
+      if i > 0 {
+        buf.write_char('|')
+      }
+      buf.write_string(alt)
+      used += sep_len + alt.length()
+    } else {
+      let rem = budget - used - sep_len
+      if rem > 0 {
+        if i > 0 {
+          buf.write_char('|')
+        }
+        buf.write_string(truncate_utf16_prefix(alt, rem))
+      }
+      break
+    }
+  }
+  buf.write_string("...")
+  (buf.to_string(), true)
+}
+
+///|
+fn format_section_alts(alts : Array[String]) -> String {
+  let (formatted, _) = format_section_alts_limited(
+    alts,
+    MAX_DIAG_SUMMARY_CODE_UNITS,
+  )
+  formatted
+}
+
+///|
+fn format_required_order(required_sections : Array[Array[String]]) -> String {
+  let count = required_sections.length()
+  let preview_limit = if count <= MAX_DIAG_SUMMARY_ITEMS {
+    count
+  } else {
+    MAX_DIAG_SUMMARY_ITEMS
+  }
+  let items : Array[String] = []
+  let mut any_alt_truncated = false
+  for i = 0; i < preview_limit; i = i + 1 {
+    let (alt_str, truncated) = format_section_alts_limited(
+      required_sections[i],
+      MAX_DIAG_SUMMARY_CODE_UNITS,
+    )
+    if truncated {
+      any_alt_truncated = true
+    }
+    items.push(alt_str)
+  }
+  if count <= MAX_DIAG_SUMMARY_ITEMS && !any_alt_truncated {
+    return format_bounded_summary(items, " -> ", " -> ...")
+  }
+  let suffix = " -> ..."
+  let budget = MAX_DIAG_SUMMARY_CODE_UNITS - suffix.length()
+  let buf = StringBuilder()
+  let mut used : Int32 = 0
+  for i, item in items {
+    let sep_len = if i > 0 { 4 } else { 0 }
+    if used + sep_len + item.length() > budget {
+      if i == 0 {
+        buf.write_string(
+          truncate_utf16_prefix(item, MAX_DIAG_SUMMARY_CODE_UNITS - 3),
+        )
+        buf.write_string("...")
+        return buf.to_string()
+      }
+      break
+    }
+    if i > 0 {
+      buf.write_string(" -> ")
+    }
+    buf.write_string(item)
+    used += sep_len + item.length()
+  }
+  buf.write_string(suffix)
+  buf.to_string()
+}
+
+///|
+fn validate_corpus_schema(
+  schema : @ir.CorpusSchema,
+  diags : Array[@ir.Diagnostic],
+) -> Unit {
+  if schema.id_width < 1 || schema.id_width > 12 {
+    push_plane1(
+      diags,
+      "E_CONFIG_INVALID",
+      1,
+      1,
+      "Schema 'id_width' must be an integer between 1 and 12 (got \{schema.id_width})",
+    )
+  }
+  if schema.section_level < 1 || schema.section_level > 6 {
+    push_plane1(
+      diags,
+      "E_CONFIG_INVALID",
+      1,
+      1,
+      "Schema 'section_level' must be an integer between 1 and 6 (got \{schema.section_level})",
+    )
+  }
+  if schema.status_values.is_empty() {
+    push_plane1(
+      diags, "E_CONFIG_INVALID", 1, 1, "Schema 'status_values' must be non-empty",
+    )
+  }
+  let field_names : Map[String, Bool] = Map([])
+  for spec in schema.field_specs {
+    field_names[spec.name] = true
+  }
+  for edge_key in schema.edge_keys {
+    if edge_key == "title" || edge_key == "date" || edge_key == "status" {
+      push_plane1(
+        diags,
+        "E_CONFIG_INVALID",
+        1,
+        1,
+        "Reserved core frontmatter key '\{edge_key}' cannot be declared in schema 'edge_keys'",
+      )
+    } else if field_names.contains(edge_key) {
+      push_plane1(
+        diags,
+        "E_CONFIG_INVALID",
+        1,
+        1,
+        "Frontmatter key '\{edge_key}' cannot be declared in both 'field_specs' and 'edge_keys'",
+      )
+    }
+  }
+}
+
+///|
+fn heading_hashes(level : Int32) -> String {
+  let buf = StringBuilder()
+  for _ in 0..<level {
+    buf.write_char('#')
+  }
+  buf.to_string()
+}
+
+///|
+fn sample_adr_id(width : Int32) -> String {
+  let buf = StringBuilder()
+  for _ in 1..<width {
+    buf.write_char('0')
+  }
+  buf.write_char('1')
+  buf.to_string()
 }
 
 ///|
@@ -378,10 +550,12 @@ fn compute_audit(
 }
 
 ///|
-/// Parses and validates a single DocDag Profile A ADR document under the
-/// Two-Plane Contract (Plane 1 fail-closed, Plane 2 fail-open).
-pub fn parse_and_validate(
+/// Parses and validates a single DocDag ADR document against an explicit
+/// `CorpusSchema` under the Two-Plane Contract (Plane 1 fail-closed,
+/// Plane 2 fail-open).
+pub fn parse_and_validate_with_schema(
   source : String,
+  schema : @ir.CorpusSchema,
 ) -> Result[@ir.DocumentIR, Array[@ir.Diagnostic]] {
   if source.length() > MAX_INPUT_CODE_UNITS {
     return Err([
@@ -394,6 +568,15 @@ pub fn parse_and_validate(
       ),
     ])
   }
+  let schema_diags : Array[@ir.Diagnostic] = []
+  validate_corpus_schema(schema, schema_diags)
+  if !schema_diags.is_empty() {
+    return Err(@ir.sort_diagnostics(schema_diags))
+  }
+  let id_width = effective_id_width(schema.id_width)
+  let sec_level = schema.section_level
+  let sec_hashes = heading_hashes(sec_level)
+  let slot_level = sec_level + 1
   let lines = split_document_lines(source)
   let total_lines = lines.length()
   let diags : Array[@ir.Diagnostic] = []
@@ -406,10 +589,14 @@ pub fn parse_and_validate(
     FrontmatterExtract::Empty(body~, body_start_line~) =>
       (None, body, body_start_line)
     FrontmatterExtract::Found(fm_text~, body~, body_start_line~) =>
-      (validate_frontmatter(fm_text, diags), body, body_start_line)
+      (validate_frontmatter(fm_text, schema, diags), body, body_start_line)
   }
 
-  let parsed = @markdown.parse_markdown(body, base_line=body_start_line)
+  let parsed = @markdown.parse_markdown(
+    body,
+    base_line=body_start_line,
+    id_width~,
+  )
   match parsed.unclosed_fence {
     Some(span) =>
       push_plane1(
@@ -421,13 +608,14 @@ pub fn parse_and_validate(
       )
     None => ()
   }
+  let sample_id = sample_adr_id(id_width)
   for inv in parsed.invalid_adr_refs {
     push_plane1(
       diags,
       "E_INVALID_ADR_REF",
       inv.span.line,
       inv.span.col,
-      "Invalid ADR reference '\{inv.raw}': expected 6-digit zero-padded ID such as [[000001]]",
+      "Invalid ADR reference '\{inv.raw}': expected \{id_width}-digit zero-padded ID such as [[\{sample_id}]]",
     )
   }
 
@@ -440,15 +628,29 @@ pub fn parse_and_validate(
   let revisit_thresholds : Array[@ir.Block] = []
   let cons_tradeoffs : Array[@ir.Block] = []
 
-  let seen_required : Array[Bool] = [false, false, false, false]
+  let req_count = schema.required_sections.length()
+  let required_section_index : Map[String, Int32] = Map([])
+  for ord, alts in schema.required_sections {
+    for alt in alts {
+      if !required_section_index.contains(alt) {
+        required_section_index[alt] = ord
+      }
+    }
+  }
+  let seen_required : Array[Bool] = Array::make(req_count, false)
   let mut max_required_seen : Int32 = -1
+  let expected_order = format_required_order(schema.required_sections)
   let mut active_slot : ConsequencesSlot? = None
 
   for raw_block in parsed.blocks {
     match raw_block {
       @markdown.RawBlock::Heading(level~, text~, raw_text~, span~) =>
-        if level == 2 {
-          let (kind, ord) = classify_h2(raw_text)
+        if level == sec_level {
+          let kind = classify_section_kind(raw_text)
+          let ord = match required_section_index.get(raw_text) {
+            Some(o) => o
+            None => -1
+          }
           if ord >= 0 {
             if seen_required[ord] {
               push_plane1(
@@ -456,18 +658,18 @@ pub fn parse_and_validate(
                 "E_SECTION_DUPLICATE",
                 span.line,
                 span.col,
-                "Duplicate required H2 section '## \{raw_text}'",
+                "Duplicate required H\{sec_level} section '\{sec_hashes} \{raw_text}'",
               )
             } else {
-              if ord < max_required_seen {
+              if schema.sections_ordered && ord < max_required_seen {
                 push_plane1(
                   diags,
                   "E_SECTION_ORDER",
                   span.line,
                   span.col,
-                  "Required H2 section '## \{raw_text}' is out of order (expected Status -> Context -> Decision -> Consequences)",
+                  "Required H\{sec_level} section '\{sec_hashes} \{raw_text}' is out of order (expected \{expected_order})",
                 )
-              } else {
+              } else if ord > max_required_seen {
                 max_required_seen = ord
               }
               seen_required[ord] = true
@@ -480,9 +682,9 @@ pub fn parse_and_validate(
             doc_title_h1 = Some(raw_text)
           } else {
             let msg = if level == 1 {
-              "Duplicate H1 heading before the first '##' section"
+              "Duplicate H1 heading before the first '\{sec_hashes}' section"
             } else {
-              "Unexpected heading before the first '##' section"
+              "Unexpected heading before the first '\{sec_hashes}' section"
             }
             push_plane1(
               diags,
@@ -497,9 +699,9 @@ pub fn parse_and_validate(
           let blk = @ir.Block::Heading(level~, text~, raw_text~)
           cur_sec.blocks.push(blk)
           if cur_sec.kind == @ir.SectionKind::Consequences {
-            if level == 3 {
+            if level == slot_level {
               active_slot = classify_consequences_h3(raw_text)
-            } else if level < 3 {
+            } else if level < slot_level {
               active_slot = None
             } else {
               match active_slot {
@@ -521,7 +723,7 @@ pub fn parse_and_validate(
             "E_CONTENT_BEFORE_SECTION",
             blk_span.line,
             blk_span.col,
-            "Unexpected content before the first '##' section",
+            "Unexpected content before the first '\{sec_hashes}' section",
           )
         }
         let converted = convert_raw_block(
@@ -564,15 +766,15 @@ pub fn parse_and_validate(
   } else {
     total_lines
   }
-  for ord = 0; ord < 4; ord = ord + 1 {
+  for ord = 0; ord < req_count; ord = ord + 1 {
     if !seen_required[ord] {
-      let name = required_section_name(ord)
+      let name = format_section_alts(schema.required_sections[ord])
       push_plane1(
         diags,
         "E_SECTION_MISSING",
         missing_line,
         1,
-        "Missing required H2 section '## \{name}'",
+        "Missing required H\{sec_level} section '\{sec_hashes} \{name}'",
       )
     }
   }
@@ -610,4 +812,13 @@ pub fn parse_and_validate(
       })
     }
   }
+}
+
+///|
+/// Parses and validates a single DocDag Profile A ADR document under the
+/// Two-Plane Contract (Plane 1 fail-closed, Plane 2 fail-open).
+pub fn parse_and_validate(
+  source : String,
+) -> Result[@ir.DocumentIR, Array[@ir.Diagnostic]] {
+  parse_and_validate_with_schema(source, @ir.CorpusSchema::default_profile_a())
 }

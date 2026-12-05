@@ -259,3 +259,220 @@ test "compile_utf8 rejects inputs exceeding 4 MiB with E_INPUT_TOO_LARGE" {
   assert_true(contains_str(json, "\"code\":\"E_INPUT_TOO_LARGE\""))
   assert_true(contains_str(json, "\"plane\":\"plane1\""))
 }
+
+///|
+fn call_compile_bytes_with_config(
+  doc_bytes : Bytes,
+  cfg_bytes : Bytes,
+  flags : Int32,
+) -> (Int32, String) raise {
+  let doc_len = doc_bytes.length()
+  let doc_ptr = @wasm_abi.alloc(doc_len)
+  assert_true(doc_ptr >= 0)
+  for i in 0..<doc_len {
+    mem_store_u8(doc_ptr + i, doc_bytes[i].to_int())
+  }
+  let cfg_len = cfg_bytes.length()
+  let cfg_ptr = if cfg_len == 0 { 0 } else { @wasm_abi.alloc(cfg_len) }
+  assert_true(cfg_ptr >= 0)
+  for i in 0..<cfg_len {
+    mem_store_u8(cfg_ptr + i, cfg_bytes[i].to_int())
+  }
+  let out_ptr = @wasm_abi.compile_utf8_with_config(
+    doc_ptr, doc_len, cfg_ptr, cfg_len, flags,
+  )
+  @wasm_abi.dealloc(doc_ptr, doc_len)
+  if cfg_len > 0 {
+    @wasm_abi.dealloc(cfg_ptr, cfg_len)
+  }
+  read_envelope_and_free(out_ptr)
+}
+
+///|
+fn call_compile_str_with_config(
+  src : String,
+  cfg : String,
+  flags : Int32,
+) -> (Int32, String) raise {
+  call_compile_bytes_with_config(@utf8.encode(src), @utf8.encode(cfg), flags)
+}
+
+///|
+test "compile_utf8_with_config matches compile_utf8 when cfg_len == 0 and compiles 4-digit Japanese ADR with config" {
+  let src = sample_adr()
+  let (st_orig0, html_orig0) = call_compile_str(src, 0)
+  let (st_cfg0, html_cfg0) = call_compile_str_with_config(src, "", 0)
+  assert_eq(st_orig0, 0)
+  assert_eq(st_cfg0, 0)
+  assert_eq(html_cfg0, html_orig0)
+
+  let (st_orig1, html_orig1) = call_compile_str(src, 1)
+  let (st_cfg1, html_cfg1) = call_compile_str_with_config(src, "", 1)
+  assert_eq(st_orig1, 0)
+  assert_eq(st_cfg1, 0)
+  assert_eq(html_cfg1, html_orig1)
+
+  let jp_cfg =
+    #|preset: adr
+    #|id_width: 4
+    #|sections:
+    #|  required:
+    #|    - "ステータス|Status"
+    #|    - "背景|Context"
+    #|    - "決定|Decision"
+    #|    - "影響とトレードオフ|Consequences"
+    #|  level: 2
+    #|  ordered: true
+  let jp_adr =
+    #|---
+    #|title: "WASM 設定注入テスト"
+    #|date: 2026-06-15
+    #|status: accepted
+    #|depends-on: ["0049"]
+    #|---
+    #|## ステータス
+    #|Accepted
+    #|## 背景
+    #|参照 [[0049]] を確認する。
+    #|## 決定
+    #|第5エクスポートを追加する。
+    #|## 影響とトレードオフ
+    #|### 未確認
+    #|- 外部ホストの互換性。
+  let (st_jp0, html_jp0) = call_compile_str_with_config(jp_adr, jp_cfg, 0)
+  assert_eq(st_jp0, 0)
+  assert_true(contains_str(html_jp0, "WASM 設定注入テスト"))
+  assert_true(contains_str(html_jp0, "[[0049]]"))
+  assert_true(contains_str(html_jp0, "ev-unknowns-active"))
+  assert_true(contains_str(html_jp0, "<details class=\"ev-section\">"))
+
+  let (st_jp1, html_jp1) = call_compile_str_with_config(jp_adr, jp_cfg, 1)
+  assert_eq(st_jp1, 0)
+  assert_true(contains_str(html_jp1, "<details class=\"ev-section\" open>"))
+
+  let (st_bad_cfg, json_bad_cfg) = call_compile_str_with_config(
+    jp_adr, "preset: spec\n", 0,
+  )
+  assert_eq(st_bad_cfg, 1)
+  assert_true(
+    contains_str(json_bad_cfg, "\"code\":\"E_CONFIG_UNSUPPORTED_PRESET\""),
+  )
+}
+
+///|
+test "compile_utf8_with_config rejects invalid bounds, UTF-8, oversized buffers, and unknown flags without trapping" {
+  let valid_doc = @utf8.encode(sample_adr())
+  let doc_ptr = @wasm_abi.alloc(valid_doc.length())
+  for i in 0..<valid_doc.length() {
+    mem_store_u8(doc_ptr + i, valid_doc[i].to_int())
+  }
+  let valid_cfg = @utf8.encode("preset: adr\n")
+  let cfg_ptr = @wasm_abi.alloc(valid_cfg.length())
+  for i in 0..<valid_cfg.length() {
+    mem_store_u8(cfg_ptr + i, valid_cfg[i].to_int())
+  }
+
+  // Negative args
+  let neg_cases : Array[(Int32, Int32, Int32, Int32)] = [
+    (-1, 4, 0, 0),
+    (doc_ptr, -1, 0, 0),
+    (doc_ptr, valid_doc.length(), -1, 0),
+    (doc_ptr, valid_doc.length(), cfg_ptr, -1),
+  ]
+  for c in neg_cases {
+    let (dp, dl, cp, cl) = c
+    let out = @wasm_abi.compile_utf8_with_config(dp, dl, cp, cl, 0)
+    let (st, j) = read_envelope_and_free(out)
+    assert_eq(st, 1)
+    assert_true(contains_str(j, "\"code\":\"E_WASM_INVALID_ARGS\""))
+  }
+
+  // Unallocated cfg_ptr with cfg_len > 0 and unallocated doc_ptr with doc_len > 0
+  let (st_unalloc_doc, j_unalloc_doc) = read_envelope_and_free(
+    @wasm_abi.compile_utf8_with_config(12345678, 4, 0, 0, 0),
+  )
+  assert_eq(st_unalloc_doc, 1)
+  assert_true(contains_str(j_unalloc_doc, "\"code\":\"E_WASM_INVALID_ARGS\""))
+
+  let (st_unalloc_cfg, j_unalloc_cfg) = read_envelope_and_free(
+    @wasm_abi.compile_utf8_with_config(
+      doc_ptr,
+      valid_doc.length(),
+      12345678,
+      4,
+      0,
+    ),
+  )
+  assert_eq(st_unalloc_cfg, 1)
+  assert_true(contains_str(j_unalloc_cfg, "\"code\":\"E_WASM_INVALID_ARGS\""))
+
+  // Overflow doc_len and cfg_len
+  let (st_ov_doc, j_ov_doc) = read_envelope_and_free(
+    @wasm_abi.compile_utf8_with_config(doc_ptr, valid_doc.length() + 1, 0, 0, 0),
+  )
+  assert_eq(st_ov_doc, 1)
+  assert_true(contains_str(j_ov_doc, "\"code\":\"E_WASM_INVALID_ARGS\""))
+
+  let (st_ov_cfg, j_ov_cfg) = read_envelope_and_free(
+    @wasm_abi.compile_utf8_with_config(
+      doc_ptr,
+      valid_doc.length(),
+      cfg_ptr,
+      valid_cfg.length() + 1,
+      0,
+    ),
+  )
+  assert_eq(st_ov_cfg, 1)
+  assert_true(contains_str(j_ov_cfg, "\"code\":\"E_WASM_INVALID_ARGS\""))
+
+  // Unknown flags
+  let (st_flags, j_flags) = read_envelope_and_free(
+    @wasm_abi.compile_utf8_with_config(
+      doc_ptr,
+      valid_doc.length(),
+      cfg_ptr,
+      valid_cfg.length(),
+      2,
+    ),
+  )
+  assert_eq(st_flags, 1)
+  assert_true(contains_str(j_flags, "\"code\":\"E_WASM_UNKNOWN_FLAGS\""))
+
+  // Oversized doc_len and cfg_len (> 4 MiB)
+  let (st_big_doc, j_big_doc) = read_envelope_and_free(
+    @wasm_abi.compile_utf8_with_config(doc_ptr, 4_194_305, 0, 0, 0),
+  )
+  assert_eq(st_big_doc, 1)
+  assert_true(contains_str(j_big_doc, "\"code\":\"E_INPUT_TOO_LARGE\""))
+
+  let (st_big_cfg, j_big_cfg) = read_envelope_and_free(
+    @wasm_abi.compile_utf8_with_config(
+      doc_ptr,
+      valid_doc.length(),
+      cfg_ptr,
+      4_194_305,
+      0,
+    ),
+  )
+  assert_eq(st_big_cfg, 1)
+  assert_true(contains_str(j_big_cfg, "\"code\":\"E_INPUT_TOO_LARGE\""))
+
+  @wasm_abi.dealloc(doc_ptr, valid_doc.length())
+  @wasm_abi.dealloc(cfg_ptr, valid_cfg.length())
+
+  // Malformed UTF-8 in doc and cfg
+  let bad_utf8 : Bytes = [b'\xff', b'\xfe']
+  let (st_doc_u8, j_doc_u8) = call_compile_bytes_with_config(
+    bad_utf8,
+    @utf8.encode("preset: adr\n"),
+    0,
+  )
+  assert_eq(st_doc_u8, 1)
+  assert_true(contains_str(j_doc_u8, "\"code\":\"E_INVALID_UTF8\""))
+
+  let (st_cfg_u8, j_cfg_u8) = call_compile_bytes_with_config(
+    valid_doc, bad_utf8, 0,
+  )
+  assert_eq(st_cfg_u8, 1)
+  assert_true(contains_str(j_cfg_u8, "\"code\":\"E_INVALID_UTF8\""))
+}

@@ -3,10 +3,11 @@
  * Thin Node.js CLI runner for the ErgoViz Core WASM binary.
  *
  * Usage:
- *   node hosts/js/cli.mjs --wasm <path> [--expand-all] [--flags <int>]
+ *   node hosts/js/cli.mjs --wasm <path> [--config <path>] [--expand-all] [--flags <int>]
  *
- * Reads raw bytes from stdin, invokes compileRawBytesWithInstance, writes
- * exact output payload bytes to stdout, and exits with:
+ * Reads raw bytes from stdin, invokes compileRawBytesWithInstance (or
+ * compileRawBytesWithConfig when --config is provided), writes exact output
+ * payload bytes to stdout, and exits with:
  *   0 - Compilation succeeded (UTF-8 HTML5 on stdout)
  *   1 - Compilation or ABI validation error (UTF-8 JSON diagnostics on stdout)
  *   2 - CLI usage or host runtime error (message on stderr)
@@ -17,12 +18,13 @@ import process from "node:process";
 
 import {
   FLAG_EXPAND_ALL,
+  compileRawBytesWithConfig,
   compileRawBytesWithInstance,
   loadErgoViz,
 } from "./ergoviz-wasm.mjs";
 
 const USAGE =
-  "Usage: node hosts/js/cli.mjs --wasm <path> [--expand-all] [--flags <int>]\n";
+  "Usage: node hosts/js/cli.mjs --wasm <path> [--config <path>] [--expand-all] [--flags <int>]\n";
 
 const MIN_I32 = -0x80000000;
 const MAX_U32 = 0xffffffff;
@@ -43,6 +45,7 @@ function parseFlagsInt(raw) {
 
 function parseArgs(argv) {
   let wasmPath = null;
+  let configPath = null;
   let expandAll = false;
   let flags = null;
   let showHelp = false;
@@ -58,6 +61,19 @@ function parseArgs(argv) {
       wasmPath = argv[++i];
     } else if (arg.startsWith("--wasm=")) {
       wasmPath = arg.slice("--wasm=".length);
+    } else if (arg === "--config") {
+      if (i + 1 >= argv.length) {
+        throw new Error("Missing value for --config");
+      }
+      configPath = argv[++i];
+      if (!configPath) {
+        throw new Error("Empty value for --config");
+      }
+    } else if (arg.startsWith("--config=")) {
+      configPath = arg.slice("--config=".length);
+      if (!configPath) {
+        throw new Error("Empty value for --config");
+      }
     } else if (arg === "--expand-all") {
       expandAll = true;
     } else if (arg === "--flags") {
@@ -73,7 +89,7 @@ function parseArgs(argv) {
   }
 
   if (showHelp) {
-    return { showHelp: true, wasmPath: null, flagBits: 0 };
+    return { showHelp: true, wasmPath: null, configPath: null, flagBits: 0 };
   }
 
   if (!wasmPath) {
@@ -85,7 +101,7 @@ function parseArgs(argv) {
     flagBits = (flagBits | FLAG_EXPAND_ALL) | 0;
   }
 
-  return { showHelp: false, wasmPath, flagBits };
+  return { showHelp: false, wasmPath, configPath, flagBits };
 }
 
 async function readAllStdin() {
@@ -129,13 +145,28 @@ async function main() {
 
   try {
     const wasmBytes = readFileSync(parsed.wasmPath);
+    let configBytes = null;
+    if (parsed.configPath !== null) {
+      try {
+        configBytes = readFileSync(parsed.configPath);
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          `Failed to read --config file "${parsed.configPath}": ${detail}`,
+        );
+      }
+    }
     const ergoviz = await loadErgoViz(wasmBytes);
     const inputBytes = await readAllStdin();
-    const result = compileRawBytesWithInstance(
-      ergoviz.instance,
-      inputBytes,
-      parsed.flagBits,
-    );
+    const result =
+      configBytes !== null
+        ? compileRawBytesWithConfig(
+            ergoviz,
+            inputBytes,
+            configBytes,
+            parsed.flagBits,
+          )
+        : compileRawBytesWithInstance(ergoviz, inputBytes, parsed.flagBits);
     await writeAllStdout(result.rawBytes);
     process.exitCode = result.status;
   } catch (err) {

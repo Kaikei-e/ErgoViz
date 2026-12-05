@@ -6,6 +6,7 @@ Verifies the compiled Core WASM linear-memory artifact (`wasm_abi.wasm`) against
   - ADR-000005: Zero host imports, linear-memory WASM, byte determinism
   - ADR-000006: Single-file Zero-JS HTML5, strict meta CSP SHA-256, XSS defenses
   - ADR-000007: Core WASM UTF-8 envelope ABI and flags bitmask across dual hosts
+  - ADR-000008: Optional docdag.yaml schema injection and compile_utf8_with_config ABI
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -28,9 +30,10 @@ WASM_ARTIFACT = (
 JS_CLI = REPO_ROOT / "hosts" / "js" / "cli.mjs"
 JS_WRAPPER = REPO_ROOT / "hosts" / "js" / "ergoviz-wasm.mjs"
 WASMTIME_RUNNER = REPO_ROOT / "hosts" / "wasmtime" / "runner.wat"
+DOCDAG_CONFIG = REPO_ROOT / "docdag.yaml"
 ADR_DIR = REPO_ROOT / "docs" / "ADR"
 
-REPO_ADR_IDS = [f"{i:06d}" for i in range(1, 8)]
+REPO_ADR_IDS = [f"{i:06d}" for i in range(1, 9)]
 
 FORBIDDEN_ELEMENTS = frozenset(
     {
@@ -273,6 +276,13 @@ def parse_and_verify_diagnostics_json(raw_bytes: bytes) -> list[dict[str, object
         assert isinstance(item["line"], int) and item["line"] >= 1
         assert isinstance(item["col"], int) and item["col"] >= 1
         assert isinstance(item["message"], str) and item["message"]
+    sort_keys = [
+        (item["line"], item["col"], item["code"], item["message"], item["plane"])
+        for item in parsed
+    ]
+    assert sort_keys == sorted(sort_keys), (
+        f"Diagnostics JSON must be deterministically sorted, got: {parsed!r}"
+    )
     return parsed
 
 
@@ -313,19 +323,42 @@ def run_node_cli(
     *,
     flags: int | None = 0,
     expand_all_flag: bool = False,
+    config_path: Path | str | None = None,
+    config_bytes: bytes | None = None,
+    tmp_path: Path | None = None,
+    extra_args: list[str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    cmd = [toolchain["node"], str(JS_CLI), "--wasm", str(wasm_path)]
-    if expand_all_flag:
-        cmd.append("--expand-all")
-    if flags is not None:
-        cmd.extend(["--flags", str(flags)])
-    return subprocess.run(
-        cmd,
-        cwd=REPO_ROOT,
-        input=input_bytes,
-        capture_output=True,
-        check=False,
-    )
+    if config_path is not None and config_bytes is not None:
+        raise ValueError("Pass either config_path or config_bytes, not both")
+
+    def _invoke(
+        resolved_cfg_path: Path | str | None,
+    ) -> subprocess.CompletedProcess[bytes]:
+        cmd = [toolchain["node"], str(JS_CLI), "--wasm", str(wasm_path)]
+        if resolved_cfg_path is not None:
+            cmd.extend(["--config", str(resolved_cfg_path)])
+        if expand_all_flag:
+            cmd.append("--expand-all")
+        if flags is not None:
+            cmd.extend(["--flags", str(flags)])
+        if extra_args:
+            cmd.extend(extra_args)
+        return subprocess.run(
+            cmd,
+            cwd=REPO_ROOT,
+            input=input_bytes,
+            capture_output=True,
+            check=False,
+        )
+
+    if config_bytes is not None:
+        with tempfile.TemporaryDirectory(
+            dir=str(tmp_path) if tmp_path is not None else None
+        ) as tmp_dir:
+            cfg_file = Path(tmp_dir) / "docdag.yaml"
+            cfg_file.write_bytes(config_bytes)
+            return _invoke(cfg_file)
+    return _invoke(config_path)
 
 
 def run_wasmtime_cli(
@@ -334,6 +367,8 @@ def run_wasmtime_cli(
     input_bytes: bytes,
     *,
     flags: int | None = 0,
+    config_bytes: bytes | None = None,
+    config_len_env: str | int | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     cmd = [
         toolchain["wasmtime"],
@@ -343,11 +378,20 @@ def run_wasmtime_cli(
     ]
     if flags is not None:
         cmd.extend(["--env", f"ERGOVIZ_FLAGS={flags}"])
+    stdin_bytes = input_bytes
+    if config_bytes is not None:
+        effective_len = (
+            str(len(config_bytes)) if config_len_env is None else str(config_len_env)
+        )
+        cmd.extend(["--env", f"ERGOVIZ_CONFIG_LEN={effective_len}"])
+        stdin_bytes = config_bytes + input_bytes
+    elif config_len_env is not None:
+        cmd.extend(["--env", f"ERGOVIZ_CONFIG_LEN={config_len_env}"])
     cmd.append(str(WASMTIME_RUNNER))
     return subprocess.run(
         cmd,
         cwd=REPO_ROOT,
-        input=input_bytes,
+        input=stdin_bytes,
         capture_output=True,
         check=False,
     )
@@ -360,9 +404,31 @@ def compile_dual_host(
     *,
     flags: int = 0,
     expected_exit: int = 0,
+    config_bytes: bytes | None = None,
+    config_path: Path | str | None = None,
+    tmp_path: Path | None = None,
 ) -> bytes:
-    node_res = run_node_cli(toolchain, wasm_path, input_bytes, flags=flags)
-    wt_res = run_wasmtime_cli(toolchain, wasm_path, input_bytes, flags=flags)
+    if config_path is not None and config_bytes is not None:
+        raise ValueError("Pass either config_path or config_bytes, not both")
+    wt_config_bytes = (
+        Path(config_path).read_bytes() if config_path is not None else config_bytes
+    )
+    node_res = run_node_cli(
+        toolchain,
+        wasm_path,
+        input_bytes,
+        flags=flags,
+        config_path=config_path,
+        config_bytes=config_bytes,
+        tmp_path=tmp_path,
+    )
+    wt_res = run_wasmtime_cli(
+        toolchain,
+        wasm_path,
+        input_bytes,
+        flags=flags,
+        config_bytes=wt_config_bytes,
+    )
 
     assert node_res.returncode == expected_exit, (
         f"Node.js host exit code {node_res.returncode} != {expected_exit}\n"
@@ -417,6 +483,7 @@ def test_wasm_module_zero_imports_and_exact_exports(
         "alloc": "function",
         "dealloc": "function",
         "compile_utf8": "function",
+        "compile_utf8_with_config": "function",
     }, f"Unexpected WASM exports: {exports_by_name}"
 
 
@@ -1091,3 +1158,715 @@ def test_adversarial_linear_time_inline_floods_dual_host(
         toolchain, wasm_binary, doc, flags=0, expected_exit=0
     )
     verify_html_security_contract(html_bytes, expand_all=False)
+
+
+SYNTHETIC_JP_4DIGIT_CONFIG = """\
+preset: adr
+id_width: 4
+edges:
+  - name: supersedes
+  - name: depends-on
+sections:
+  level: 2
+  ordered: true
+  required:
+    - "コンテキスト"
+    - "決定"
+    - "根拠（調査結果・出典）|根拠"
+    - "検討した代替案|代替案と棄却理由"
+    - "影響とトレードオフ|帰結"
+    - "関連ADR"
+""".encode("utf-8")
+
+SYNTHETIC_JP_4DIGIT_ADR = """\
+---
+title: "4桁IDと日本語セクション設定注入テスト"
+date: 2026-06-15
+status: accepted
+depends-on:
+  - "0049"
+---
+# ADR-0050: 4桁IDと日本語セクション設定注入テスト
+
+## コンテキスト
+
+先行決定 [[0049]] を踏まえ、複数リポジトリの異なる見出し体系を単一バイナリで扱う。
+
+## 決定
+
+設定注入によりスキーマ駆動の検証と描画を行う。
+
+```ev-compare
+options:
+  inject: スキーマ注入
+  fork: リポジトリ別フォーク
+criteria:
+  - 保守性: [高, 低]
+  - 初期検証コスト: [?, 中]
+verdict: inject
+```
+
+```ev-tree
+title: Schema Pipeline
+children:
+  - label: Config
+    children:
+      - Parse YAML
+      - Build Schema
+  - label: Document
+    note: Pure
+    children:
+      - Validate
+      - Render
+```
+
+## 根拠
+
+ベンチマークおよび [[0049]] の運用実績から、設定ファイル経由の注入が最小複雑度である。
+
+## 代替案と棄却理由
+
+- リポジトリごとにコンパイラを分岐させる案は保守負荷が高いため棄却した。
+
+## 帰結
+
+### 未確認
+
+- 1000件規模の多言語コーパスでの一括変換時間。
+
+### 決定を覆す条件
+
+- 設定パーサが許容メモリ上限を超過した場合に見直す。
+
+## 関連ADR
+
+- [[0049]]: 基礎スキーマ方針
+""".encode("utf-8")
+
+
+@pytest.mark.parametrize("adr_id", REPO_ADR_IDS)
+@pytest.mark.parametrize("flags", [0, 1])
+def test_dogfood_repo_adrs_with_docdag_yaml_parity_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, adr_id: str, flags: int
+) -> None:
+    assert DOCDAG_CONFIG.is_file(), f"Expected repository config at {DOCDAG_CONFIG}"
+    adr_path = ADR_DIR / f"{adr_id}.md"
+    assert adr_path.is_file(), f"Expected repository ADR at {adr_path}"
+    raw_bytes = adr_path.read_bytes()
+
+    without_cfg = compile_dual_host(
+        toolchain, wasm_binary, raw_bytes, flags=flags, expected_exit=0
+    )
+    with_cfg = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        raw_bytes,
+        flags=flags,
+        expected_exit=0,
+        config_path=DOCDAG_CONFIG,
+    )
+    assert _sha256_hex(with_cfg) == _sha256_hex(without_cfg), (
+        f"Config-injected output diverged from default Profile A for ADR {adr_id} (flags={flags})"
+    )
+    assert with_cfg == without_cfg
+    verify_html_security_contract(with_cfg, expand_all=(flags == 1))
+
+
+@pytest.mark.parametrize("flags", [0, 1])
+def test_empty_config_matches_default_profile_a_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, tmp_path: Path, flags: int
+) -> None:
+    raw_bytes = (ADR_DIR / "000008.md").read_bytes()
+    default_html = compile_dual_host(
+        toolchain, wasm_binary, raw_bytes, flags=flags, expected_exit=0
+    )
+    empty_cfg_html = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        raw_bytes,
+        flags=flags,
+        expected_exit=0,
+        config_bytes=b"",
+        tmp_path=tmp_path,
+    )
+    assert _sha256_hex(empty_cfg_html) == _sha256_hex(default_html)
+    assert empty_cfg_html == default_html
+
+    # Wasmtime with ERGOVIZ_CONFIG_LEN omitted must also match explicit ERGOVIZ_CONFIG_LEN=0.
+    wt_omitted = run_wasmtime_cli(toolchain, wasm_binary, raw_bytes, flags=flags)
+    assert wt_omitted.returncode == 0
+    assert wt_omitted.stderr == b""
+    assert _sha256_hex(wt_omitted.stdout) == _sha256_hex(default_html)
+
+
+def test_js_esm_wrapper_config_api_and_empty_config_parity(
+    toolchain: dict[str, str], wasm_binary: Path
+) -> None:
+    assert JS_WRAPPER.is_file()
+    assert DOCDAG_CONFIG.is_file()
+    adr_path = ADR_DIR / "000008.md"
+    raw_bytes = adr_path.read_bytes()
+    expected_sha0 = _sha256_hex(
+        compile_dual_host(toolchain, wasm_binary, raw_bytes, flags=0, expected_exit=0)
+    )
+    expected_sha1 = _sha256_hex(
+        compile_dual_host(toolchain, wasm_binary, raw_bytes, flags=1, expected_exit=0)
+    )
+
+    script = """
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const { loadErgoViz, compileRawBytesWithConfig } = await import(
+  pathToFileURL(process.argv[1]).href
+);
+const wasmBytes = readFileSync(process.argv[2]);
+const adrBytes = readFileSync(process.argv[3]);
+const adrText = adrBytes.toString("utf8");
+const cfgBytes = readFileSync(process.argv[4]);
+const cfgText = cfgBytes.toString("utf8");
+
+const ev = await loadErgoViz(wasmBytes);
+
+const base0 = ev.compile(adrText);
+const base1 = ev.compile(adrText, { expandAll: true });
+const cfg0 = ev.compile(adrText, { configYaml: cfgText });
+const cfg1 = ev.compile(adrText, { configYaml: cfgText, expandAll: true });
+const emptyYaml0 = ev.compile(adrText, { configYaml: "" });
+const emptyRaw0 = ev.compileRawBytesWithConfig(adrBytes, new Uint8Array(0), 0);
+const emptyRaw1 = ev.compileRawBytesWithConfig(adrBytes, new Uint8Array(0), 1);
+const directCfg0 = compileRawBytesWithConfig(ev, adrBytes, cfgBytes, 0);
+const badCfg = ev.compile(adrText, { configYaml: "preset: spec\\n" });
+
+let stable = true;
+for (let i = 0; i < 15; i += 1) {
+  const again = ev.compile(adrText, { configYaml: cfgText });
+  if (!again.ok || again.html !== base0.html) {
+    stable = false;
+    break;
+  }
+}
+
+console.log(JSON.stringify({
+  base0_ok: base0.ok,
+  base1_ok: base1.ok,
+  cfg0_ok: cfg0.ok,
+  cfg1_ok: cfg1.ok,
+  empty_yaml0_ok: emptyYaml0.ok,
+  empty_raw0_ok: emptyRaw0.ok,
+  empty_raw1_ok: emptyRaw1.ok,
+  direct_cfg0_ok: directCfg0.ok,
+  sha_base0: sha(base0.rawBytes),
+  sha_base1: sha(base1.rawBytes),
+  sha_cfg0: sha(cfg0.rawBytes),
+  sha_cfg1: sha(cfg1.rawBytes),
+  sha_empty_yaml0: sha(emptyYaml0.rawBytes),
+  sha_empty_raw0: sha(emptyRaw0.rawBytes),
+  sha_empty_raw1: sha(emptyRaw1.rawBytes),
+  sha_direct_cfg0: sha(directCfg0.rawBytes),
+  bad_cfg_ok: badCfg.ok,
+  bad_cfg_status: badCfg.status,
+  bad_cfg_code: badCfg.diagnostics?.[0]?.code ?? null,
+  stable,
+}));
+"""
+    proc = subprocess.run(
+        [
+            toolchain["node"],
+            "--input-type=module",
+            "-e",
+            script,
+            str(JS_WRAPPER),
+            str(wasm_binary),
+            str(adr_path),
+            str(DOCDAG_CONFIG),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    summary = json.loads(proc.stdout)
+    assert summary == {
+        "base0_ok": True,
+        "base1_ok": True,
+        "cfg0_ok": True,
+        "cfg1_ok": True,
+        "empty_yaml0_ok": True,
+        "empty_raw0_ok": True,
+        "empty_raw1_ok": True,
+        "direct_cfg0_ok": True,
+        "sha_base0": expected_sha0,
+        "sha_base1": expected_sha1,
+        "sha_cfg0": expected_sha0,
+        "sha_cfg1": expected_sha1,
+        "sha_empty_yaml0": expected_sha0,
+        "sha_empty_raw0": expected_sha0,
+        "sha_empty_raw1": expected_sha1,
+        "sha_direct_cfg0": expected_sha0,
+        "bad_cfg_ok": False,
+        "bad_cfg_status": 1,
+        "bad_cfg_code": "E_CONFIG_UNSUPPORTED_PRESET",
+        "stable": True,
+    }
+
+
+@pytest.mark.parametrize("flags", [0, 1])
+def test_synthetic_jp_4digit_corpus_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, tmp_path: Path, flags: int
+) -> None:
+    html_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        SYNTHETIC_JP_4DIGIT_ADR,
+        flags=flags,
+        expected_exit=0,
+        config_bytes=SYNTHETIC_JP_4DIGIT_CONFIG,
+        tmp_path=tmp_path,
+    )
+    html = verify_html_security_contract(html_bytes, expand_all=(flags == 1))
+    body = extract_html_body(html)
+
+    assert "ev-badge-status ev-status-accepted" in body
+    assert "Affected components" not in body
+    assert '<span class="ev-chip ev-chip-ref">[[0049]]</span>' in body
+    assert '<span class="ev-adr-ref">[[0049]]</span>' in body
+    for heading in (
+        "コンテキスト",
+        "決定",
+        "根拠",
+        "代替案と棄却理由",
+        "帰結",
+        "関連ADR",
+    ):
+        assert f'<span class="ev-section-heading">{heading}</span>' in body
+
+    # Verify ev-compare and ev-tree blocks inside `## 決定`.
+    assert "ev-compare" in body
+    assert "スキーマ注入" in body
+    assert "ev-tree-compact" in body
+    assert '<svg class="ev-tree-svg"' in body
+
+    # Verify Plane 2 unknown extraction works on Japanese Consequences (`## 帰結`).
+    # 1 explicit unknown bullet + 1 `?` rating cell in ev-compare = 2.
+    assert "ev-unknowns-active" in body
+    assert '<span class="ev-count-badge">2</span>' in body
+    assert "1000件規模の多言語コーパスでの一括変換時間。" in body
+    assert "1 unknown rating cell (?) in decision matrices." in body
+    assert "ev-revisit-card" in body
+    assert "設定パーサが許容メモリ上限を超過した場合に見直す。" in body
+
+
+def test_custom_status_values_xss_and_class_safety_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, tmp_path: Path
+) -> None:
+    cfg = (
+        "preset: adr\n"
+        "id_width: 4\n"
+        'status_values: [draft, "x\\" onclick=\\"alert(1)\\"><script>evil()</script>"]\n'
+        "sections:\n"
+        "  level: 2\n"
+        "  ordered: true\n"
+        "  required:\n"
+        '    - "Context"\n'
+        '    - "Decision"\n'
+    ).encode("utf-8")
+
+    xss_adr = (
+        "---\n"
+        "title: Custom status XSS safety\n"
+        "date: 2026-06-15\n"
+        'status: "x\\" onclick=\\"alert(1)\\"><script>evil()</script>"\n'
+        "---\n"
+        "## Context\n"
+        "Testing custom status escaping and fixed CSS class.\n"
+        "## Decision\n"
+        "Use a static CSS class for all custom statuses.\n"
+    ).encode("utf-8")
+
+    html_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        xss_adr,
+        flags=0,
+        expected_exit=0,
+        config_bytes=cfg,
+        tmp_path=tmp_path,
+    )
+    html = verify_html_security_contract(
+        html_bytes, expand_all=False, strict_raw_no_unsafe_tokens=True
+    )
+    body = extract_html_body(html)
+    assert '<span class="ev-badge-status ev-status-custom">' in body
+    assert (
+        "x&quot; onclick=&quot;alert(1)&quot;&gt;&lt;script&gt;evil()&lt;/script&gt;"
+        in body
+    )
+    assert 'onclick="alert(1)"' not in html
+    assert "<script" not in html.lower()
+
+    draft_adr = (
+        "---\n"
+        "title: Custom draft status\n"
+        "date: 2026-06-15\n"
+        "status: draft\n"
+        "---\n"
+        "## Context\n"
+        "Draft context.\n"
+        "## Decision\n"
+        "Draft decision.\n"
+    ).encode("utf-8")
+    draft_html = verify_html_security_contract(
+        compile_dual_host(
+            toolchain,
+            wasm_binary,
+            draft_adr,
+            flags=0,
+            expected_exit=0,
+            config_bytes=cfg,
+            tmp_path=tmp_path,
+        ),
+        expand_all=False,
+    )
+    assert '<span class="ev-badge-status ev-status-custom">draft</span>' in extract_html_body(
+        draft_html
+    )
+
+
+SCHEMA_PLANE1_ERROR_CASES = [
+    (
+        "four_digit_rejects_six_digit_ref_and_edge",
+        SYNTHETIC_JP_4DIGIT_CONFIG,
+        (
+            "---\n"
+            "title: 6桁参照とエッジの拒否\n"
+            "date: 2026-06-15\n"
+            "status: accepted\n"
+            'depends-on: ["000001"]\n'
+            "---\n"
+            "## コンテキスト\n"
+            "誤った6桁参照 [[000001]] を含む。\n"
+            "## 決定\n決定。\n"
+            "## 根拠\n根拠。\n"
+            "## 代替案と棄却理由\n代替案。\n"
+            "## 帰結\n帰結。\n"
+            "## 関連ADR\nなし。\n"
+        ).encode("utf-8"),
+        {"E_FM_INVALID_EDGE", "E_INVALID_ADR_REF"},
+    ),
+    (
+        "jp_required_h2_omitted",
+        SYNTHETIC_JP_4DIGIT_CONFIG,
+        (
+            "---\n"
+            "title: 必須セクション欠落\n"
+            "date: 2026-06-15\n"
+            "status: accepted\n"
+            "---\n"
+            "## コンテキスト\n背景。\n"
+            "## 決定\n決定。\n"
+            "## 根拠\n根拠。\n"
+            "## 代替案と棄却理由\n代替案。\n"
+            "## 帰結\n帰結。\n"
+        ).encode("utf-8"),
+        {"E_SECTION_MISSING"},
+    ),
+    (
+        "jp_required_h2_out_of_order",
+        SYNTHETIC_JP_4DIGIT_CONFIG,
+        (
+            "---\n"
+            "title: 必須セクション順序違反\n"
+            "date: 2026-06-15\n"
+            "status: accepted\n"
+            "---\n"
+            "## 決定\n決定が先。\n"
+            "## コンテキスト\n背景が後。\n"
+            "## 根拠\n根拠。\n"
+            "## 代替案と棄却理由\n代替案。\n"
+            "## 帰結\n帰結。\n"
+            "## 関連ADR\n関連。\n"
+        ).encode("utf-8"),
+        {"E_SECTION_ORDER"},
+    ),
+    (
+        "undeclared_affected_components_rejected_when_fields_omitted",
+        SYNTHETIC_JP_4DIGIT_CONFIG,
+        (
+            "---\n"
+            "title: 未定義フィールドの拒否\n"
+            "date: 2026-06-15\n"
+            "status: accepted\n"
+            "affected_components: [compiler]\n"
+            "---\n"
+            "## コンテキスト\n背景。\n"
+            "## 決定\n決定。\n"
+            "## 根拠\n根拠。\n"
+            "## 代替案と棄却理由\n代替案。\n"
+            "## 帰結\n帰結。\n"
+            "## 関連ADR\n関連。\n"
+        ).encode("utf-8"),
+        {"E_FM_UNKNOWN_KEY"},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "config_bytes", "doc_bytes", "expected_codes"),
+    SCHEMA_PLANE1_ERROR_CASES,
+    ids=[case[0] for case in SCHEMA_PLANE1_ERROR_CASES],
+)
+def test_schema_plane1_fail_closed_dual_host(
+    toolchain: dict[str, str],
+    wasm_binary: Path,
+    tmp_path: Path,
+    case_name: str,
+    config_bytes: bytes,
+    doc_bytes: bytes,
+    expected_codes: set[str],
+) -> None:
+    del case_name
+    out_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        doc_bytes,
+        flags=0,
+        expected_exit=1,
+        config_bytes=config_bytes,
+        tmp_path=tmp_path,
+    )
+    diags = parse_and_verify_diagnostics_json(out_bytes)
+    assert all(d["plane"] == "plane1" for d in diags)
+    codes = {d["code"] for d in diags}
+    assert expected_codes.issubset(codes), (
+        f"Expected {expected_codes} subset of {codes} ({diags})"
+    )
+
+
+def test_sections_ordered_false_allows_reordering_but_rejects_missing_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, tmp_path: Path
+) -> None:
+    unordered_cfg = (
+        "preset: adr\n"
+        "id_width: 4\n"
+        "sections:\n"
+        "  level: 2\n"
+        "  ordered: false\n"
+        "  required:\n"
+        '    - "コンテキスト"\n'
+        '    - "決定"\n'
+        '    - "影響とトレードオフ|帰結"\n'
+    ).encode("utf-8")
+
+    reordered_adr = (
+        "---\n"
+        "title: 順不同セクション許可テスト\n"
+        "date: 2026-06-15\n"
+        "status: accepted\n"
+        "---\n"
+        "## 帰結\n帰結が先頭。\n"
+        "## 決定\n決定が中間。\n"
+        "## コンテキスト\nコンテキストが末尾。\n"
+    ).encode("utf-8")
+
+    html_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        reordered_adr,
+        flags=0,
+        expected_exit=0,
+        config_bytes=unordered_cfg,
+        tmp_path=tmp_path,
+    )
+    verify_html_security_contract(html_bytes, expand_all=False)
+
+    missing_adr = (
+        "---\n"
+        "title: 順不同でも必須欠落は失敗\n"
+        "date: 2026-06-15\n"
+        "status: accepted\n"
+        "---\n"
+        "## 決定\n決定のみ。\n"
+        "## コンテキスト\nコンテキスト。\n"
+    ).encode("utf-8")
+    err_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        missing_adr,
+        flags=0,
+        expected_exit=1,
+        config_bytes=unordered_cfg,
+        tmp_path=tmp_path,
+    )
+    diags = parse_and_verify_diagnostics_json(err_bytes)
+    assert all(d["plane"] == "plane1" for d in diags)
+    assert "E_SECTION_MISSING" in {d["code"] for d in diags}
+
+
+INVALID_DOCDAG_CONFIG_CASES = [
+    ("unsupported_preset_spec", b"preset: spec\n", "E_CONFIG_UNSUPPORTED_PRESET"),
+    ("id_width_zero", b"preset: adr\nid_width: 0\n", "E_CONFIG_INVALID"),
+    ("id_width_thirteen", b"preset: adr\nid_width: 13\n", "E_CONFIG_INVALID"),
+    ("yaml_anchor", b"preset: &a adr\n", "E_YAML_FORBIDDEN_FEATURE"),
+    ("yaml_alias", b"preset: *a\n", "E_YAML_FORBIDDEN_FEATURE"),
+    (
+        "yaml_tab_indent",
+        b"preset: adr\nsections:\n\tlevel: 2\n",
+        "E_YAML_TAB_INDENT",
+    ),
+    ("rules_block_scalar_pipe", b"rules: |\n  preset: adr\n", "E_YAML_FORBIDDEN_FEATURE"),
+    ("rules_block_scalar_folded", b"rules: >\n  preset: adr\n", "E_YAML_FORBIDDEN_FEATURE"),
+    (
+        "rules_unclosed_quote_multiline",
+        b'preset: adr\nrules:\n  - name: "unclosed\n    when: &a { eq: x }\n',
+        "E_YAML_UNCLOSED_QUOTE",
+    ),
+    (
+        "rules_inline_unclosed_quote",
+        b'preset: adr\nrules: "unclosed\n',
+        "E_YAML_UNCLOSED_QUOTE",
+    ),
+    (
+        "rules_inline_invalid_scalar",
+        b"preset: adr\nrules: foo\n",
+        "E_CONFIG_INVALID",
+    ),
+    (
+        "indented_root_mapping_with_rules",
+        b"  preset: adr\nrules:\n  - name: r1\n  id_width: 999\n",
+        "E_YAML_BAD_INDENT",
+    ),
+    (
+        "edge_collides_with_core_title",
+        b"preset: adr\nedges:\n  - key: title\n",
+        "E_CONFIG_INVALID",
+    ),
+    (
+        "field_collides_with_default_edge",
+        b"preset: adr\nfields:\n  depends-on:\n    required: true\n    type: list\n",
+        "E_CONFIG_INVALID",
+    ),
+    (
+        "custom_field_edge_collision",
+        b"preset: adr\nfields:\n  relates:\n    type: list\nedges:\n  - key: relates\n",
+        "E_CONFIG_INVALID",
+    ),
+    ("invalid_utf8_ff_fe_fd", b"\xff\xfe\xfd", "E_INVALID_UTF8"),
+    ("invalid_utf8_truncated_jp", b"\xe6\x97", "E_INVALID_UTF8"),
+    ("config_too_large_over_4mib", b"a" * 4_194_305, "E_INPUT_TOO_LARGE"),
+]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "bad_config_bytes", "expected_code"),
+    INVALID_DOCDAG_CONFIG_CASES,
+    ids=[case[0] for case in INVALID_DOCDAG_CONFIG_CASES],
+)
+def test_invalid_docdag_config_fail_closed_dual_host(
+    toolchain: dict[str, str],
+    wasm_binary: Path,
+    tmp_path: Path,
+    case_name: str,
+    bad_config_bytes: bytes,
+    expected_code: str,
+) -> None:
+    del case_name
+    minimal_adr = (
+        "---\n"
+        "title: Minimal ADR for config rejection\n"
+        "date: 2026-06-15\n"
+        "status: proposed\n"
+        "affected_components: [compiler]\n"
+        "---\n"
+        "## Status\nProposed\n"
+        "## Context\nC\n"
+        "## Decision\nD\n"
+        "## Consequences\nE\n"
+    ).encode("utf-8")
+    err_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        minimal_adr,
+        flags=0,
+        expected_exit=1,
+        config_bytes=bad_config_bytes,
+        tmp_path=tmp_path,
+    )
+    diags = parse_and_verify_diagnostics_json(err_bytes)
+    assert all(d["plane"] == "plane1" for d in diags)
+    codes = {d["code"] for d in diags}
+    assert expected_code in codes, f"Expected {expected_code} in {codes} ({diags})"
+
+
+def test_node_cli_config_host_errors_exit_2(
+    toolchain: dict[str, str], wasm_binary: Path, tmp_path: Path
+) -> None:
+    sample_doc = (ADR_DIR / "000001.md").read_bytes()
+
+    # 1. Missing value after --config
+    missing_val = run_node_cli(
+        toolchain, wasm_binary, sample_doc, flags=None, extra_args=["--config"]
+    )
+    assert missing_val.returncode == 2
+    assert missing_val.stdout == b""
+    assert missing_val.stderr != b""
+
+    # 2. Empty value via --config=""
+    empty_eq = run_node_cli(
+        toolchain, wasm_binary, sample_doc, flags=None, extra_args=["--config="]
+    )
+    assert empty_eq.returncode == 2
+    assert empty_eq.stdout == b""
+    assert empty_eq.stderr != b""
+
+    # 3. Empty value via --config ""
+    empty_sep = run_node_cli(
+        toolchain, wasm_binary, sample_doc, flags=None, extra_args=["--config", ""]
+    )
+    assert empty_sep.returncode == 2
+    assert empty_sep.stdout == b""
+    assert empty_sep.stderr != b""
+
+    # 4. Nonexistent config path
+    missing_path = tmp_path / "nonexistent" / "docdag.yaml"
+    not_found = run_node_cli(
+        toolchain, wasm_binary, sample_doc, flags=0, config_path=missing_path
+    )
+    assert not_found.returncode == 2
+    assert not_found.stdout == b""
+    assert not_found.stderr != b""
+
+
+@pytest.mark.parametrize(
+    ("case_name", "config_len_env"),
+    [
+        ("empty", ""),
+        ("negative", "-1"),
+        ("plus_sign", "+4"),
+        ("non_numeric", "abc"),
+        ("exceeds_stdin", "9999"),
+    ],
+    ids=["empty", "negative", "plus_sign", "non_numeric", "exceeds_stdin"],
+)
+def test_wasmtime_config_len_host_errors_exit_2(
+    toolchain: dict[str, str],
+    wasm_binary: Path,
+    case_name: str,
+    config_len_env: str,
+) -> None:
+    del case_name
+    short_doc = b"---\ntitle: Short\n---\n"
+    res = run_wasmtime_cli(
+        toolchain,
+        wasm_binary,
+        short_doc,
+        flags=0,
+        config_len_env=config_len_env,
+    )
+    assert res.returncode == 2, (
+        f"Expected Wasmtime exit 2 for ERGOVIZ_CONFIG_LEN={config_len_env!r}, "
+        f"got rc={res.returncode}, stderr={res.stderr.decode('utf-8', errors='replace')!r}"
+    )
+    assert res.stdout == b""

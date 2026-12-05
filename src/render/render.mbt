@@ -58,14 +58,24 @@ fn render_chip_group(
 }
 
 ///|
+fn status_css_class(status : @ir.AdrStatus) -> String {
+  match status {
+    @ir.AdrStatus::Proposed => "ev-status-proposed"
+    @ir.AdrStatus::Accepted => "ev-status-accepted"
+    @ir.AdrStatus::Superseded => "ev-status-superseded"
+    @ir.AdrStatus::Withdrawn => "ev-status-withdrawn"
+    @ir.AdrStatus::Custom(_) => "ev-status-custom"
+  }
+}
+
+///|
 fn render_header(buf : StringBuilder, fm : @ir.Frontmatter) -> Unit {
-  let status_str = fm.status.as_str()
   buf.write_string(
-    "<header class=\"ev-header\"><div class=\"ev-meta-bar\"><span class=\"ev-badge-status ev-status-",
+    "<header class=\"ev-header\"><div class=\"ev-meta-bar\"><span class=\"ev-badge-status ",
   )
-  buf.write_string(status_str)
+  buf.write_string(status_css_class(fm.status))
   buf.write_string("\">")
-  buf.write_string(status_str)
+  write_escaped_text(buf, fm.status.as_str())
   buf.write_string("</span><time class=\"ev-date\" datetime=\"")
   write_escaped_attr(buf, fm.date)
   buf.write_string("\">")

@@ -5,6 +5,8 @@
  *   - ADR-000005: linear-memory Core WASM target, zero host imports, UTF-8 boundary.
  *   - ADR-000007: exports (memory, alloc, dealloc, compile_utf8), 8-byte LE header
  *     envelope [status: u32, payload_len: u32, payload: utf8], and flags bitmask.
+ *   - ADR-000008: 5th export compile_utf8_with_config(doc_ptr, doc_len, cfg_ptr,
+ *     cfg_len, flags) for optional docdag.yaml schema injection.
  */
 
 export const FLAG_EXPAND_ALL = 1;
@@ -19,6 +21,7 @@ const REQUIRED_EXPORTS = Object.freeze([
   ["alloc", "function"],
   ["dealloc", "function"],
   ["compile_utf8", "function"],
+  ["compile_utf8_with_config", "function"],
 ]);
 
 /**
@@ -75,7 +78,8 @@ function extractExports(instanceOrHandle) {
     throw new TypeError("Expected a WebAssembly.Instance or ErgoViz handle");
   }
 
-  const { memory, alloc, dealloc, compile_utf8 } = instance.exports;
+  const { memory, alloc, dealloc, compile_utf8, compile_utf8_with_config } =
+    instance.exports;
   if (!(memory instanceof WebAssembly.Memory)) {
     throw new Error('ErgoViz WASM export "memory" must be a WebAssembly.Memory');
   }
@@ -88,8 +92,13 @@ function extractExports(instanceOrHandle) {
   if (typeof compile_utf8 !== "function") {
     throw new Error('ErgoViz WASM export "compile_utf8" must be a function');
   }
+  if (typeof compile_utf8_with_config !== "function") {
+    throw new Error(
+      'ErgoViz WASM export "compile_utf8_with_config" must be a function',
+    );
+  }
 
-  return { memory, alloc, dealloc, compile_utf8 };
+  return { memory, alloc, dealloc, compile_utf8, compile_utf8_with_config };
 }
 
 /**
@@ -116,9 +125,10 @@ function normalizeFlagsI32(flagBits) {
  * Normalize raw byte input into a Uint8Array view.
  *
  * @param {Uint8Array | ArrayBufferView} rawInput
+ * @param {string} [label="rawInputUint8Array"]
  * @returns {Uint8Array}
  */
-function normalizeInputBytes(rawInput) {
+function normalizeInputBytes(rawInput, label = "rawInputUint8Array") {
   if (rawInput instanceof Uint8Array) {
     return rawInput;
   }
@@ -129,7 +139,44 @@ function normalizeInputBytes(rawInput) {
       rawInput.byteLength,
     );
   }
-  throw new TypeError("rawInputUint8Array must be a Uint8Array");
+  throw new TypeError(`${label} must be a Uint8Array`);
+}
+
+/**
+ * Validate and copy an 8-byte LE envelope payload out of WASM linear memory.
+ *
+ * @param {WebAssembly.Memory} memory
+ * @param {number} outPtr
+ * @param {string} fnName
+ * @returns {{ status: number, payloadBytes: Uint8Array, outAllocLen: number }}
+ */
+function readEnvelopePayload(memory, outPtr, fnName) {
+  const outBuf = memory.buffer;
+  if (outPtr + HEADER_BYTES > outBuf.byteLength) {
+    throw new RangeError(
+      `WASM ${fnName} returned out-of-bounds envelope header at ${outPtr} for memory size ${outBuf.byteLength}`,
+    );
+  }
+
+  const view = new DataView(outBuf);
+  const status = view.getUint32(outPtr, true);
+  const payloadLen = view.getUint32(outPtr + 4, true);
+  const totalLen = HEADER_BYTES + payloadLen;
+
+  if (outPtr + totalLen > outBuf.byteLength) {
+    throw new RangeError(
+      `WASM ${fnName} returned out-of-bounds payload [${outPtr + HEADER_BYTES}, ${outPtr + totalLen}) for memory size ${outBuf.byteLength}`,
+    );
+  }
+
+  // Copy payload bytes out of linear memory before dealloc releases the buffer.
+  const payloadBytes = new Uint8Array(
+    outBuf,
+    outPtr + HEADER_BYTES,
+    payloadLen,
+  ).slice();
+
+  return { status, payloadBytes, outAllocLen: totalLen };
 }
 
 /**
@@ -180,6 +227,14 @@ function createHandle(mod, instance) {
     },
     compileRawBytes(rawInputUint8Array, flagBits = 0) {
       return compileRawBytesWithInstance(instance, rawInputUint8Array, flagBits);
+    },
+    compileRawBytesWithConfig(rawDocBytes, rawCfgBytes, flagBits = 0) {
+      return compileRawBytesWithConfig(
+        instance,
+        rawDocBytes,
+        rawCfgBytes,
+        flagBits,
+      );
     },
   });
 }
@@ -303,33 +358,10 @@ export function compileRawBytesWithInstance(
     outPtr = compile_utf8(inPtr | 0, inLen | 0, flagsI32) >>> 0;
 
     // Re-read memory.buffer after compile_utf8 because memory.grow detaches previous views.
-    const outBuf = memory.buffer;
-    if (outPtr + HEADER_BYTES > outBuf.byteLength) {
-      throw new RangeError(
-        `WASM compile_utf8 returned out-of-bounds envelope header at ${outPtr} for memory size ${outBuf.byteLength}`,
-      );
-    }
+    const envelope = readEnvelopePayload(memory, outPtr, "compile_utf8");
+    outAllocLen = envelope.outAllocLen;
 
-    const view = new DataView(outBuf);
-    const status = view.getUint32(outPtr, true);
-    const payloadLen = view.getUint32(outPtr + 4, true);
-    const totalLen = HEADER_BYTES + payloadLen;
-
-    if (outPtr + totalLen > outBuf.byteLength) {
-      throw new RangeError(
-        `WASM compile_utf8 returned out-of-bounds payload [${outPtr + HEADER_BYTES}, ${outPtr + totalLen}) for memory size ${outBuf.byteLength}`,
-      );
-    }
-    outAllocLen = totalLen;
-
-    // Copy payload bytes out of linear memory before dealloc releases the buffer.
-    const payloadBytes = new Uint8Array(
-      outBuf,
-      outPtr + HEADER_BYTES,
-      payloadLen,
-    ).slice();
-
-    return decodeEnvelope(status, payloadBytes);
+    return decodeEnvelope(envelope.status, envelope.payloadBytes);
   } finally {
     if (outPtr !== null && outAllocLen > 0) {
       dealloc(outPtr | 0, outAllocLen | 0);
@@ -341,11 +373,108 @@ export function compileRawBytesWithInstance(
 }
 
 /**
+ * Compile raw document and docdag.yaml config bytes through compile_utf8_with_config.
+ *
+ * When rawCfgBytes is empty (length 0), the WASM module falls back to default Profile A.
+ *
+ * @param {WebAssembly.Instance | { instance: WebAssembly.Instance }} instance
+ * @param {Uint8Array} rawDocBytes
+ * @param {Uint8Array} rawCfgBytes
+ * @param {number} [flagBits=0]
+ */
+export function compileRawBytesWithConfig(
+  instance,
+  rawDocBytes,
+  rawCfgBytes,
+  flagBits = 0,
+) {
+  const { memory, alloc, dealloc, compile_utf8_with_config } =
+    extractExports(instance);
+  const docBytes = normalizeInputBytes(rawDocBytes, "rawDocBytes");
+  const cfgBytes = normalizeInputBytes(rawCfgBytes, "rawCfgBytes");
+  const flagsI32 = normalizeFlagsI32(flagBits);
+  const docLen = docBytes.byteLength;
+  const cfgLen = cfgBytes.byteLength;
+
+  if (docLen > MAX_WASM_I32_LEN) {
+    throw new RangeError(
+      `Document byte length ${docLen} exceeds wasm32 i32 limit`,
+    );
+  }
+  if (cfgLen > MAX_WASM_I32_LEN) {
+    throw new RangeError(
+      `Config byte length ${cfgLen} exceeds wasm32 i32 limit`,
+    );
+  }
+
+  let docPtr = null;
+  let cfgPtr = null;
+  let outPtr = null;
+  let outAllocLen = 0;
+
+  try {
+    docPtr = alloc(docLen | 0) >>> 0;
+    if (docLen > 0) {
+      // Refresh memory.buffer before writing docBytes in case alloc grew memory.
+      const docBuf = memory.buffer;
+      if (docPtr + docLen > docBuf.byteLength) {
+        throw new RangeError(
+          `WASM alloc returned out-of-bounds document buffer [${docPtr}, ${docPtr + docLen}) for memory size ${docBuf.byteLength}`,
+        );
+      }
+      new Uint8Array(docBuf, docPtr, docLen).set(docBytes);
+    }
+
+    cfgPtr = alloc(cfgLen | 0) >>> 0;
+    if (cfgLen > 0) {
+      // Refresh memory.buffer again before writing cfgBytes because the second
+      // alloc may grow linear memory and detach views from the previous buffer.
+      const cfgBuf = memory.buffer;
+      if (cfgPtr + cfgLen > cfgBuf.byteLength) {
+        throw new RangeError(
+          `WASM alloc returned out-of-bounds config buffer [${cfgPtr}, ${cfgPtr + cfgLen}) for memory size ${cfgBuf.byteLength}`,
+        );
+      }
+      new Uint8Array(cfgBuf, cfgPtr, cfgLen).set(cfgBytes);
+    }
+
+    outPtr =
+      compile_utf8_with_config(
+        docPtr | 0,
+        docLen | 0,
+        cfgPtr | 0,
+        cfgLen | 0,
+        flagsI32,
+      ) >>> 0;
+
+    // Re-read memory.buffer after compile_utf8_with_config because memory.grow detaches previous views.
+    const envelope = readEnvelopePayload(
+      memory,
+      outPtr,
+      "compile_utf8_with_config",
+    );
+    outAllocLen = envelope.outAllocLen;
+
+    return decodeEnvelope(envelope.status, envelope.payloadBytes);
+  } finally {
+    if (outPtr !== null && outAllocLen > 0) {
+      dealloc(outPtr | 0, outAllocLen | 0);
+    }
+    if (cfgPtr !== null) {
+      dealloc(cfgPtr | 0, cfgLen | 0);
+    }
+    if (docPtr !== null) {
+      dealloc(docPtr | 0, docLen | 0);
+    }
+  }
+}
+
+/**
  * Compile a UTF-8 Markdown ADR string using an instantiated ErgoViz WASM module.
  *
  * @param {WebAssembly.Instance | { instance: WebAssembly.Instance }} instance
  * @param {string} markdownText
- * @param {{ expandAll?: boolean, flags?: number }} [options={}]
+ * @param {{ expandAll?: boolean, flags?: number, configYaml?: string }} [options={}]
  */
 export function compileWithInstance(instance, markdownText, options = {}) {
   if (typeof markdownText !== "string") {
@@ -355,9 +484,12 @@ export function compileWithInstance(instance, markdownText, options = {}) {
     throw new TypeError("options must be an object");
   }
 
-  const { expandAll = false, flags } = options;
+  const { expandAll = false, flags, configYaml } = options;
   if (typeof expandAll !== "boolean") {
     throw new TypeError("options.expandAll must be a boolean");
+  }
+  if (configYaml !== undefined && typeof configYaml !== "string") {
+    throw new TypeError("options.configYaml must be a string");
   }
 
   let flagBits;
@@ -368,6 +500,11 @@ export function compileWithInstance(instance, markdownText, options = {}) {
     flagBits = expandAll ? FLAG_EXPAND_ALL : 0;
   }
 
-  const inBytes = new TextEncoder().encode(markdownText);
+  const encoder = new TextEncoder();
+  const inBytes = encoder.encode(markdownText);
+  if (configYaml !== undefined) {
+    const cfgBytes = encoder.encode(configYaml);
+    return compileRawBytesWithConfig(instance, inBytes, cfgBytes, flagBits);
+  }
   return compileRawBytesWithInstance(instance, inBytes, flagBits);
 }

@@ -19,9 +19,11 @@ pub(all) enum AdrStatus {
   Accepted
   Superseded
   Withdrawn
+  Custom(String)
 }
 pub fn AdrStatus::as_str(Self) -> String
 pub fn AdrStatus::parse(String) -> Self?
+pub fn AdrStatus::parse_with_allowed(String, Array[String]) -> Self?
 
 #derive(Eq, @debug.Debug)
 pub(all) struct AuditSummary {
@@ -76,6 +78,18 @@ pub fn CompareRating::rank(Self) -> Int32?
 pub fn CompareRating::raw_label(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub(all) struct CorpusSchema {
+  id_width : Int32
+  status_values : Array[String]
+  field_specs : Array[FieldSpec]
+  edge_keys : Array[String]
+  section_level : Int32
+  sections_ordered : Bool
+  required_sections : Array[Array[String]]
+}
+pub fn CorpusSchema::default_profile_a() -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Diagnostic {
   code : String
   plane : Plane
@@ -97,6 +111,14 @@ pub(all) struct DocumentIR {
   cons_tradeoffs : Array[Block]
   adr_refs : Array[String]
   audit : AuditSummary
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FieldSpec {
+  name : String
+  required : Bool
+  is_list : Bool
+  min_items : Int32
 }
 
 #derive(Eq, @debug.Debug)

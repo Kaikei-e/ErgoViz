@@ -1004,3 +1004,109 @@ test "parse_inlines handles 50KB adversarial unmatched links, parens, and triple
   let tbl_parsed = @markdown.parse_markdown(tbl_buf.to_string())
   assert_eq(tbl_parsed.blocks.length(), 1)
 }
+
+///|
+test "parse_inlines enforces configurable id_width including nested formatting and clamping" {
+  let (inlines4, refs4, invalid4) = @markdown.parse_inlines(
+    "See [[0049]], **[[0001]]**, [ref [[0012]]](https://example.com), and bad [[000001]] / [[049]] / [[004a]]",
+    line=7,
+    base_col=3,
+    id_width=4,
+  )
+  assert_eq(refs4, ["0049", "0001", "0012"])
+  assert_eq(invalid4, [
+    { raw: "[[000001]]", span: { line: 7, col: 76, }, },
+    { raw: "[[049]]", span: { line: 7, col: 89, }, },
+    { raw: "[[004a]]", span: { line: 7, col: 99, }, },
+  ])
+  assert_true(inlines4.contains(@ir.Inline::AdrRef("0049")))
+
+  // Width 1 edge case
+  let (_, refs1, invalid1) = @markdown.parse_inlines(
+    "[[7]] and [[07]] and [[]]",
+    id_width=1,
+  )
+  assert_eq(refs1, ["7"])
+  assert_eq(invalid1, [
+    { raw: "[[07]]", span: { line: 1, col: 11, }, },
+    { raw: "[[]]", span: { line: 1, col: 22, }, },
+  ])
+
+  // Non-positive widths clamp to default 6
+  let (_, refs0, invalid0) = @markdown.parse_inlines(
+    "[[000001]] and [[0049]]",
+    id_width=0,
+  )
+  assert_eq(refs0, ["000001"])
+  assert_eq(invalid0, [{ raw: "[[0049]]", span: { line: 1, col: 16, }, }])
+
+  let (_, refs_neg, invalid_neg) = @markdown.parse_inlines(
+    "[[000001]] and [[0049]]",
+    id_width=-2,
+  )
+  assert_eq(refs_neg, ["000001"])
+  assert_eq(invalid_neg, [{ raw: "[[0049]]", span: { line: 1, col: 16, }, }])
+
+  // Upper bound: width 12 is valid; widths > 12 clamp to default 6
+  let (_, refs12, invalid12) = @markdown.parse_inlines(
+    "[[000000000001]] and [[000001]]",
+    id_width=12,
+  )
+  assert_eq(refs12, ["000000000001"])
+  assert_eq(invalid12, [{ raw: "[[000001]]", span: { line: 1, col: 22, }, }])
+
+  let (_, refs99, invalid99) = @markdown.parse_inlines(
+    "[[000001]] and [[0049]]",
+    id_width=99,
+  )
+  assert_eq(refs99, ["000001"])
+  assert_eq(invalid99, [{ raw: "[[0049]]", span: { line: 1, col: 16, }, }])
+
+  let (_, refs_max, invalid_max) = @markdown.parse_inlines(
+    "[[000001]] and [[0000000000001]]",
+    id_width=2_147_483_647,
+  )
+  assert_eq(refs_max, ["000001"])
+  assert_eq(invalid_max, [
+    { raw: "[[0000000000001]]", span: { line: 1, col: 16, }, },
+  ])
+}
+
+///|
+test "parse_markdown propagates id_width across headings, lists, tables, and paragraphs" {
+  let md =
+    #|## Heading [[0049]]
+    #|
+    #|Paragraph with [[0001]] and bad [[000001]].
+    #|
+    #|- Bullet [[0002]] and bad [[123]]
+    #|
+    #|1. Ordered [[0003]]
+    #|
+    #|| Ref | Note |
+    #|| --- | --- |
+    #|| [[0004]] | bad [[123456]] |
+  let parsed = @markdown.parse_markdown(md, base_line=10, id_width=4)
+  assert_eq(parsed.adr_refs, ["0001", "0002", "0003", "0004", "0049"])
+  assert_eq(parsed.invalid_adr_refs, [
+    { raw: "[[000001]]", span: { line: 12, col: 33, }, },
+    { raw: "[[123]]", span: { line: 14, col: 27, }, },
+    { raw: "[[123456]]", span: { line: 20, col: 18, }, },
+  ])
+
+  // Clamping out-of-range id_width (< 1 or > 12) to 6 in parse_markdown
+  let clamped = @markdown.parse_markdown("[[000001]] [[0049]]", id_width=0)
+  assert_eq(clamped.adr_refs, ["000001"])
+  assert_eq(clamped.invalid_adr_refs, [
+    { raw: "[[0049]]", span: { line: 1, col: 12, }, },
+  ])
+
+  let clamped_high = @markdown.parse_markdown(
+    "[[000001]] [[0049]]",
+    id_width=99,
+  )
+  assert_eq(clamped_high.adr_refs, ["000001"])
+  assert_eq(clamped_high.invalid_adr_refs, [
+    { raw: "[[0049]]", span: { line: 1, col: 12, }, },
+  ])
+}

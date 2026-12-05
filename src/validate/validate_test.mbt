@@ -1532,3 +1532,124 @@ test "parse_and_validate rejects oversized input over 4 MiB with E_INPUT_TOO_LAR
     }
   }
 }
+
+///|
+test "parse_and_validate_with_schema rejects invalid hand-constructed CorpusSchema invariants" {
+  let valid_doc = minimal_valid_adr()
+  let base = @ir.CorpusSchema::default_profile_a()
+
+  // Huge id_width must fail immediately with E_CONFIG_INVALID without OOM
+  let bad_schemas : Array[@ir.CorpusSchema] = [
+    { ..base, id_width: 2_147_483_647, },
+    { ..base, id_width: 0, },
+    { ..base, id_width: -5, },
+    { ..base, id_width: 13, },
+    { ..base, section_level: 0, },
+    { ..base, section_level: 7, },
+    { ..base, status_values: [], },
+    { ..base, edge_keys: ["title"], },
+    { ..base, edge_keys: ["date"], },
+    { ..base, edge_keys: ["status"], },
+    { ..base, edge_keys: ["affected_components"], },
+  ]
+  for schema in bad_schemas {
+    match @validate.parse_and_validate_with_schema(valid_doc, schema) {
+      Ok(_) =>
+        fail("Expected E_CONFIG_INVALID for invalid hand-constructed schema")
+      Err(diags) => {
+        assert_eq(diags.length(), 1)
+        assert_eq(diags[0].code, "E_CONFIG_INVALID")
+        assert_eq(diags[0].plane, @ir.Plane::Plane1)
+      }
+    }
+  }
+}
+
+///|
+test "parse_and_validate_with_schema bounds diagnostic summaries for large schemas without amplification" {
+  let reqs : Array[Array[String]] = []
+  let statuses : Array[String] = []
+  for i = 0; i < 200; i = i + 1 {
+    reqs.push(["Sec" + i.to_string()])
+    statuses.push("status_" + i.to_string())
+  }
+  let schema : @ir.CorpusSchema = {
+    id_width: 6,
+    status_values: statuses,
+    field_specs: [
+      { name: "title", required: true, is_list: false, min_items: 0, },
+      { name: "date", required: true, is_list: false, min_items: 0, },
+    ],
+    edge_keys: ["depends-on", "supersedes"],
+    section_level: 2,
+    sections_ordered: true,
+    required_sections: reqs,
+  }
+
+  // Reverse the 200 sections so every section after the first is out of order,
+  // and pass an invalid status to trigger format_allowed_statuses.
+  let doc_buf = StringBuilder(capacity=8_000)
+  doc_buf.write_string(
+    "---\ntitle: Large schema stress\ndate: 2026-06-15\nstatus: invalid_state\n---\n",
+  )
+  for i = 199; i >= 0; i = i - 1 {
+    doc_buf.write_string("## Sec")
+    doc_buf.write_string(i.to_string())
+    doc_buf.write_string("\nBody\n")
+  }
+  match @validate.parse_and_validate_with_schema(doc_buf.to_string(), schema) {
+    Ok(_) =>
+      fail("Expected validation errors for invalid status and section order")
+    Err(diags) => {
+      match find_diag(diags, "E_FM_INVALID_STATUS") {
+        Some(d) => {
+          assert_true(d.message.contains(", ..."))
+          assert_true(d.message.length() <= 360)
+        }
+        None => fail("Expected E_FM_INVALID_STATUS")
+      }
+      let mut order_errs = 0
+      for d in diags {
+        if d.code == "E_SECTION_ORDER" {
+          order_errs += 1
+          assert_true(d.message.contains(" -> ..."))
+          assert_true(d.message.length() <= 360)
+        }
+      }
+      assert_eq(order_errs, 199)
+    }
+  }
+
+  // Oversized single status value with supplementary Unicode chars truncates cleanly
+  let long_buf = StringBuilder(capacity=400)
+  for _ in 0..<200 {
+    long_buf.write_char('🚀')
+  }
+  let long_status_schema : @ir.CorpusSchema = {
+    ..@ir.CorpusSchema::default_profile_a(),
+    status_values: [long_buf.to_string()],
+  }
+  let doc_bad_status =
+    #|---
+    #|title: Long status test
+    #|date: 2026-06-15
+    #|status: wrong
+    #|affected_components: [compiler]
+    #|---
+    #|## Status
+    #|## Context
+    #|## Decision
+    #|## Consequences
+  match
+    @validate.parse_and_validate_with_schema(doc_bad_status, long_status_schema) {
+    Ok(_) => fail("Expected E_FM_INVALID_STATUS")
+    Err(diags) =>
+      match find_diag(diags, "E_FM_INVALID_STATUS") {
+        Some(d) => {
+          assert_true(d.message.contains("..."))
+          assert_true(d.message.length() <= 360)
+        }
+        None => fail("Expected E_FM_INVALID_STATUS")
+      }
+  }
+}

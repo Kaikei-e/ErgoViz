@@ -6,6 +6,8 @@ pub fn alloc(Int32) -> Int32
 
 pub fn compile_utf8(Int32, Int32, Int32) -> Int32
 
+pub fn compile_utf8_with_config(Int32, Int32, Int32, Int32, Int32) -> Int32
+
 pub fn dealloc(Int32, Int32) -> Unit
 
 // Errors

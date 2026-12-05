@@ -1,26 +1,29 @@
 ///|
-/// Closed lifecycle status vocabulary for DocDag ADRs.
+/// Lifecycle status vocabulary for DocDag ADRs, supporting both the four
+/// canonical Profile A states and custom corpus-defined states.
 #derive(Eq, Debug)
 pub(all) enum AdrStatus {
   Proposed
   Accepted
   Superseded
   Withdrawn
+  Custom(String)
 }
 
 ///|
-/// Returns the canonical lowercase status string.
+/// Returns the canonical status string.
 pub fn AdrStatus::as_str(self : AdrStatus) -> String {
   match self {
     Proposed => "proposed"
     Accepted => "accepted"
     Superseded => "superseded"
     Withdrawn => "withdrawn"
+    Custom(s) => s
   }
 }
 
 ///|
-/// Parses a strict lowercase ADR status token.
+/// Parses a strict lowercase Profile A ADR status token.
 pub fn AdrStatus::parse(raw : String) -> AdrStatus? {
   match raw {
     "proposed" => Some(Proposed)
@@ -28,6 +31,77 @@ pub fn AdrStatus::parse(raw : String) -> AdrStatus? {
     "superseded" => Some(Superseded)
     "withdrawn" => Some(Withdrawn)
     _ => None
+  }
+}
+
+///|
+/// Parses a status token against an explicit corpus-level allowlist, returning
+/// standard variants for canonical states or `Custom(raw)` for custom states.
+pub fn AdrStatus::parse_with_allowed(
+  raw : String,
+  allowed : Array[String],
+) -> AdrStatus? {
+  let mut found = false
+  for item in allowed {
+    if item == raw {
+      found = true
+      break
+    }
+  }
+  if !found {
+    return None
+  }
+  match AdrStatus::parse(raw) {
+    Some(standard) => Some(standard)
+    None => Some(Custom(raw))
+  }
+}
+
+///|
+/// Schema declaration for a single frontmatter field in `docdag.yaml`.
+#derive(Eq, Debug)
+pub(all) struct FieldSpec {
+  name : String
+  required : Bool
+  is_list : Bool
+  min_items : Int32
+}
+
+///|
+/// Corpus-level ADR validation schema parsed from `docdag.yaml` or defaulted
+/// to ErgoViz Profile A.
+#derive(Eq, Debug)
+pub(all) struct CorpusSchema {
+  id_width : Int32
+  status_values : Array[String]
+  field_specs : Array[FieldSpec]
+  edge_keys : Array[String]
+  section_level : Int32
+  sections_ordered : Bool
+  required_sections : Array[Array[String]]
+}
+
+///|
+/// Returns the canonical ErgoViz Profile A corpus schema defaults.
+pub fn CorpusSchema::default_profile_a() -> CorpusSchema {
+  {
+    id_width: 6,
+    status_values: ["proposed", "accepted", "superseded", "withdrawn"],
+    field_specs: [
+      { name: "title", required: true, is_list: false, min_items: 0, },
+      { name: "date", required: true, is_list: false, min_items: 0, },
+      {
+        name: "affected_components",
+        required: true,
+        is_list: true,
+        min_items: 1,
+      },
+      { name: "tags", required: false, is_list: true, min_items: 0, },
+    ],
+    edge_keys: ["depends-on", "supersedes"],
+    section_level: 2,
+    sections_ordered: true,
+    required_sections: [["Status"], ["Context"], ["Decision"], ["Consequences"]],
   }
 }
 

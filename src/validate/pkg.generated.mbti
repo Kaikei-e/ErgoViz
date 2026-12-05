@@ -8,6 +8,10 @@ import {
 // Values
 pub fn parse_and_validate(String) -> Result[@ir.DocumentIR, Array[@ir.Diagnostic]]
 
+pub fn parse_and_validate_with_schema(String, @ir.CorpusSchema) -> Result[@ir.DocumentIR, Array[@ir.Diagnostic]]
+
+pub fn parse_docdag_schema(String) -> Result[@ir.CorpusSchema, Array[@ir.Diagnostic]]
+
 // Errors
 
 // Types and methods

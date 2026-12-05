@@ -8,7 +8,15 @@ import {
 // Values
 pub fn compile(String, @ir.RenderOptions) -> Result[String, Array[@ir.Diagnostic]]
 
+pub fn compile_with_config(String, String, @ir.RenderOptions) -> Result[String, Array[@ir.Diagnostic]]
+
+pub fn compile_with_schema(String, @ir.CorpusSchema, @ir.RenderOptions) -> Result[String, Array[@ir.Diagnostic]]
+
 pub fn parse_and_validate(String) -> Result[@ir.DocumentIR, Array[@ir.Diagnostic]]
+
+pub fn parse_and_validate_with_schema(String, @ir.CorpusSchema) -> Result[@ir.DocumentIR, Array[@ir.Diagnostic]]
+
+pub fn parse_docdag_schema(String) -> Result[@ir.CorpusSchema, Array[@ir.Diagnostic]]
 
 pub fn render_html(@ir.DocumentIR, @ir.RenderOptions) -> String
 
