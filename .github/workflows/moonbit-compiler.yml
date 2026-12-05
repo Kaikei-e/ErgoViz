@@ -12,6 +12,8 @@ on:
       - "src/**"
       - "hosts/**"
       - "tests/**"
+      - "scripts/release/**"
+      - "CHANGELOG.md"
       - "docs/ADR/**"
       - ".github/workflows/moonbit-compiler.yml"
   pull_request:
@@ -21,6 +23,8 @@ on:
       - "src/**"
       - "hosts/**"
       - "tests/**"
+      - "scripts/release/**"
+      - "CHANGELOG.md"
       - "docs/ADR/**"
       - ".github/workflows/moonbit-compiler.yml"
   workflow_dispatch:
@@ -128,6 +132,9 @@ jobs:
 
       - name: Run worktree hygiene check
         run: python3 scripts/harness/ergoviz-harness hygiene
+
+      - name: Check version source of truth
+        run: python3 -m pytest -q tests/test_version.py
 
       - name: Run dual-host WASM tests
         run: python3 -m pytest -q tests/test_wasm_dual_host.py
