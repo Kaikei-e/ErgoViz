@@ -383,6 +383,67 @@ test "canonical IR types construct and support Eq and Debug cleanly" {
     @ir.Inline::Link(text=[@ir.Inline::Text("spec")], url="https://example.com"),
     @ir.Inline::AdrRef("000001"),
   ]
+  let flow : @ir.FlowBlock = {
+    title: "Rollout",
+    lanes: [{ id: "app", label: "App", }],
+    steps: [
+      {
+        id: "start",
+        label: "Start",
+        lane: Some("app"),
+        note: None,
+        kind: @ir.FlowStepKind::Start,
+        zone: @ir.FlowZone::Reversible,
+      },
+      {
+        id: "gate",
+        label: "Verify",
+        lane: Some("app"),
+        note: Some("Check p95"),
+        kind: @ir.FlowStepKind::Gate,
+        zone: @ir.FlowZone::Gate,
+      },
+    ],
+    edges: [{ from: "start", to: "gate", label: Some("next"), }],
+    span: { line: 35, col: 1, },
+  }
+  let metrics : @ir.MetricsBlock = {
+    title: "Latency",
+    unit: Some("ms"),
+    breakdown: [
+      {
+        label: "Parse",
+        value_milli: 12500L,
+        raw_value: "12.5",
+        tone: @ir.MetricTone::Accent,
+      },
+    ],
+    bars: [
+      {
+        label: "p50",
+        value: @ir.MetricBarValue::Single(value_milli=10000L, raw="10"),
+        note: None,
+        tone: @ir.MetricTone::Ok,
+      },
+      {
+        label: "p95-p99",
+        value: @ir.MetricBarValue::Range(
+          min_milli=20250L,
+          max_milli=45000L,
+          raw_min="20.25",
+          raw_max="45",
+        ),
+        note: Some("cold cache"),
+        tone: @ir.MetricTone::Warn,
+      },
+    ],
+    threshold: Some({
+      value_milli: 100000L,
+      raw_value: "100",
+      label: Some("SLO"),
+    }),
+    span: { line: 50, col: 1, },
+  }
   let blocks : Array[@ir.Block] = [
     @ir.Block::Heading(level=3, text=inline_nodes, raw_text="Details"),
     @ir.Block::Paragraph(inline_nodes),
@@ -403,6 +464,8 @@ test "canonical IR types construct and support Eq and Debug cleanly" {
     ]),
     @ir.Block::Compare(cmp),
     @ir.Block::Tree(tree),
+    @ir.Block::Flow(flow),
+    @ir.Block::Metrics(metrics),
   ]
   let sections : Array[@ir.Section] = [
     { kind: @ir.SectionKind::Status, heading: "Status", blocks: [], },
@@ -413,6 +476,13 @@ test "canonical IR types construct and support Eq and Debug cleanly" {
       heading: "Consequences",
       blocks: [],
     },
+    { kind: @ir.SectionKind::Evidence, heading: "Evidence", blocks: [], },
+    {
+      kind: @ir.SectionKind::Alternatives,
+      heading: "Alternatives",
+      blocks: [],
+    },
+    { kind: @ir.SectionKind::Related, heading: "Related ADRs", blocks: [], },
     { kind: @ir.SectionKind::Other("Notes"), heading: "Notes", blocks: [], },
   ]
   let audit : @ir.AuditSummary = {
@@ -437,14 +507,146 @@ test "canonical IR types construct and support Eq and Debug cleanly" {
     sections,
     compares: [cmp],
     trees: [tree],
+    flows: [flow],
+    metrics: [metrics],
     unknowns: [@ir.Block::Paragraph([@ir.Inline::Text("Pending benchmark")])],
     unknown_items: ["Pending benchmark"],
     revisit_thresholds: [],
+    pros: [@ir.Block::Paragraph([@ir.Inline::Text("Deterministic output")])],
     cons_tradeoffs: [],
+    risks: [@ir.Block::Paragraph([@ir.Inline::Text("Migration effort")])],
     adr_refs: ["000001"],
     audit,
   }
   assert_eq(doc, doc)
   debug_inspect(doc.frontmatter.status, content="Proposed")
   debug_inspect(doc.audit.unknown_cell_count, content="1")
+}
+
+///|
+test "FlowStepKind::as_str and parse enforce strict lowercase vocabulary" {
+  let cases : Array[(@ir.FlowStepKind, String)] = [
+    (@ir.FlowStepKind::Step, "step"),
+    (@ir.FlowStepKind::Gate, "gate"),
+    (@ir.FlowStepKind::Start, "start"),
+    (@ir.FlowStepKind::End, "end"),
+  ]
+  for pair in cases {
+    let (kind, label) = pair
+    assert_eq(kind.as_str(), label)
+    assert_eq(@ir.FlowStepKind::parse(label), Some(kind))
+  }
+  let invalid = ["", "Step", "GATE", " step", "end ", "branch", "decision"]
+  for raw in invalid {
+    assert_eq(@ir.FlowStepKind::parse(raw), None)
+  }
+}
+
+///|
+test "FlowZone::as_str and parse enforce strict lowercase vocabulary" {
+  let cases : Array[(@ir.FlowZone, String)] = [
+    (@ir.FlowZone::Reversible, "reversible"),
+    (@ir.FlowZone::Gate, "gate"),
+    (@ir.FlowZone::Irreversible, "irreversible"),
+    (@ir.FlowZone::Neutral, "neutral"),
+  ]
+  for pair in cases {
+    let (zone, label) = pair
+    assert_eq(zone.as_str(), label)
+    assert_eq(@ir.FlowZone::parse(label), Some(zone))
+  }
+  let invalid = [
+    "", "Reversible", "GATE", "IRREVERSIBLE", " neutral", "neutral ", "safe",
+  ]
+  for raw in invalid {
+    assert_eq(@ir.FlowZone::parse(raw), None)
+  }
+}
+
+///|
+test "MetricTone::as_str and parse enforce strict lowercase vocabulary" {
+  let cases : Array[(@ir.MetricTone, String)] = [
+    (@ir.MetricTone::Ok, "ok"),
+    (@ir.MetricTone::Warn, "warn"),
+    (@ir.MetricTone::Danger, "danger"),
+    (@ir.MetricTone::Accent, "accent"),
+    (@ir.MetricTone::Neutral, "neutral"),
+  ]
+  for pair in cases {
+    let (tone, label) = pair
+    assert_eq(tone.as_str(), label)
+    assert_eq(@ir.MetricTone::parse(label), Some(tone))
+  }
+  let invalid = [
+    "", "Ok", "OK", "Warn", "DANGER", " ok", "ok ", "error", "info", "success",
+  ]
+  for raw in invalid {
+    assert_eq(@ir.MetricTone::parse(raw), None)
+  }
+}
+
+///|
+test "FlowBlock and MetricsBlock structs and MetricBarValue support Eq and Debug" {
+  let lane : @ir.FlowLane = { id: "db", label: "Database", }
+  let step : @ir.FlowStep = {
+    id: "cutover",
+    label: "Cut over writes",
+    lane: Some("db"),
+    note: Some("Requires freeze"),
+    kind: @ir.FlowStepKind::End,
+    zone: @ir.FlowZone::Irreversible,
+  }
+  let edge : @ir.FlowEdge = { from: "prep", to: "cutover", label: None, }
+  let flow : @ir.FlowBlock = {
+    title: "Cutover",
+    lanes: [lane],
+    steps: [step],
+    edges: [edge],
+    span: { line: 4, col: 1, },
+  }
+  assert_eq(flow.lanes[0], lane)
+  assert_eq(flow.steps[0].kind, @ir.FlowStepKind::End)
+  assert_eq(flow.steps[0].zone, @ir.FlowZone::Irreversible)
+  assert_eq(flow.edges[0].label, None)
+  debug_inspect(flow.steps[0].kind, content="End")
+  debug_inspect(flow.steps[0].zone, content="Irreversible")
+
+  let item : @ir.BreakdownItem = {
+    label: "Disk",
+    value_milli: 1_000_000_000_000L,
+    raw_value: "1000000000",
+    tone: @ir.MetricTone::Danger,
+  }
+  let single = @ir.MetricBarValue::Single(value_milli=0L, raw="0")
+  let range = @ir.MetricBarValue::Range(
+    min_milli=100L,
+    max_milli=250L,
+    raw_min="0.1",
+    raw_max="0.25",
+  )
+  assert_not_eq(single, range)
+  let bar_item : @ir.MetricBarItem = {
+    label: "Latency",
+    value: range,
+    note: None,
+    tone: @ir.MetricTone::Neutral,
+  }
+  let threshold : @ir.MetricThreshold = {
+    value_milli: 10_000_000L,
+    raw_value: "10000",
+    label: None,
+  }
+  let metrics : @ir.MetricsBlock = {
+    title: "Budget",
+    unit: None,
+    breakdown: [item],
+    bars: [bar_item],
+    threshold: Some(threshold),
+    span: { line: 8, col: 3, },
+  }
+  assert_eq(metrics.breakdown[0].value_milli, 1_000_000_000_000L)
+  assert_eq(metrics.threshold, Some(threshold))
+  debug_inspect(item.tone, content="Danger")
+  assert_not_eq(@ir.SectionKind::Evidence, @ir.SectionKind::Alternatives)
+  assert_not_eq(@ir.SectionKind::Alternatives, @ir.SectionKind::Related)
 }

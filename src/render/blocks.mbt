@@ -1,7 +1,251 @@
 ///|
+fn span_key(span : @ir.Span) -> String {
+  "\{span.line}:\{span.col}"
+}
+
+///|
+fn[T] push_span_bucket(
+  index : Map[String, Array[T]],
+  span : @ir.Span,
+  item : T,
+) -> Unit {
+  let key = span_key(span)
+  match index.get(key) {
+    Some(bucket) => bucket.push(item)
+    None => index[key] = [item]
+  }
+}
+
+///|
+fn[T : Eq] span_bucket_contains(
+  index : Map[String, Array[T]],
+  span : @ir.Span,
+  target : T,
+) -> Bool {
+  match index.get(span_key(span)) {
+    Some(bucket) => {
+      for existing in bucket {
+        if existing == target {
+          return true
+        }
+      }
+      false
+    }
+    None => false
+  }
+}
+
+///|
+/// Per-document monotonic SVG accessibility ID counter and pre-indexed lookup
+/// tables built once per `render_html` call.
 priv struct RenderState {
-  mut next_tree_id : Int32
-  rendered_trees : Array[Bool]
+  mut next_svg_id : Int32
+  hoisted_compares : Map[String, Array[@ir.CompareBlock]]
+  weak_counts : Map[Int32, Int32]
+  weak_cell_set : Map[String, Bool]
+  uncritical_by_compare : Map[Int32, @ir.UncriticalVerdictSignal]
+}
+
+///|
+fn RenderState::new(doc : @ir.DocumentIR) -> RenderState {
+  let hoisted_compares : Map[String, Array[@ir.CompareBlock]] = Map([])
+  for cmp in doc.compares {
+    push_span_bucket(hoisted_compares, cmp.span, cmp)
+  }
+  let weak_counts : Map[Int32, Int32] = Map([])
+  let weak_cell_set : Map[String, Bool] = Map([])
+  for sig in doc.audit.weak_cells {
+    if sig.compare_index >= 0 {
+      let prev = match weak_counts.get(sig.compare_index) {
+        Some(n) => n
+        None => 0
+      }
+      weak_counts[sig.compare_index] = prev + 1
+      weak_cell_set["\{sig.compare_index}:\{sig.criterion_index}"] = true
+    }
+  }
+  let uncritical_by_compare : Map[Int32, @ir.UncriticalVerdictSignal] = Map([])
+  for sig in doc.audit.uncritical_verdicts {
+    if sig.compare_index >= 0 &&
+      !uncritical_by_compare.contains(sig.compare_index) {
+      uncritical_by_compare[sig.compare_index] = sig
+    }
+  }
+  {
+    next_svg_id: 1,
+    hoisted_compares,
+    weak_counts,
+    weak_cell_set,
+    uncritical_by_compare,
+  }
+}
+
+///|
+fn RenderState::alloc_svg_id(self : RenderState) -> Int32 {
+  let id = self.next_svg_id
+  self.next_svg_id += 1
+  id
+}
+
+///|
+fn write_inlines_raw_plain(
+  buf : StringBuilder,
+  inlines : Array[@ir.Inline],
+) -> Unit {
+  for item in inlines {
+    match item {
+      @ir.Inline::Text(text) => buf.write_string(text)
+      @ir.Inline::Code(code) => buf.write_string(code)
+      @ir.Inline::Strong(children) => write_inlines_raw_plain(buf, children)
+      @ir.Inline::Emphasis(children) => write_inlines_raw_plain(buf, children)
+      @ir.Inline::Link(text~, url~) => {
+        ignore(url)
+        write_inlines_raw_plain(buf, text)
+      }
+      @ir.Inline::AdrRef(id) => {
+        buf.write_string("[[")
+        buf.write_string(id)
+        buf.write_string("]]")
+      }
+    }
+  }
+}
+
+///|
+fn inlines_plain_string(inlines : Array[@ir.Inline]) -> String {
+  let buf = StringBuilder()
+  write_inlines_raw_plain(buf, inlines)
+  buf.to_string()
+}
+
+///|
+fn is_bold_lead_delimiter(ch : Char) -> Bool {
+  ch == '。' || ch == '：' || ch == ':' || ch == '.'
+}
+
+///|
+fn strip_leading_ascii_space(s : String) -> String {
+  let len = s.length()
+  let mut start : Int32 = 0
+  while start < len {
+    let cu = s.code_unit_at(start).to_int()
+    if cu == 0x20 || cu == 0x09 {
+      start += 1
+    } else {
+      break
+    }
+  }
+  if start == 0 {
+    return s
+  }
+  let buf = StringBuilder(capacity=len - start)
+  let mut i = start
+  while i < len {
+    let (cp, next_i) = next_unicode_scalar(s, i)
+    buf.write_char(cp.unsafe_to_char())
+    i = next_i
+  }
+  buf.to_string()
+}
+
+///|
+fn has_visible_inlines(inlines : Array[@ir.Inline]) -> Bool {
+  for item in inlines {
+    match item {
+      @ir.Inline::Text(text) =>
+        if !trim_ascii_whitespace(text).is_empty() {
+          return true
+        }
+      @ir.Inline::Code(code) => if !code.is_empty() { return true }
+      @ir.Inline::Strong(children) | @ir.Inline::Emphasis(children) =>
+        if has_visible_inlines(children) {
+          return true
+        }
+      @ir.Inline::Link(text~, url~) => {
+        ignore(url)
+        if has_visible_inlines(text) {
+          return true
+        }
+      }
+      @ir.Inline::AdrRef(id) => if !id.is_empty() { return true }
+    }
+  }
+  false
+}
+
+///|
+/// Splits a list item that starts with a short `Inline::Strong` lead phrase
+/// terminated by a single delimiter (`。`, `：`, `:`, `.`) into `(lead, rest)`
+/// for two-column rendering when trailing inline text or child blocks exist.
+fn split_bold_lead_for_render(
+  inlines : Array[@ir.Inline],
+  has_children : Bool,
+) -> (Array[@ir.Inline], Array[@ir.Inline])? {
+  if inlines.is_empty() {
+    return None
+  }
+  let lead_inlines = match inlines[0] {
+    @ir.Inline::Strong(children) => children
+    _ => return None
+  }
+  let lead_plain = inlines_plain_string(lead_inlines)
+  if lead_plain.is_empty() {
+    return None
+  }
+  let mut prev_ch : Char = ' '
+  let mut last_ch : Char = ' '
+  let mut char_count : Int32 = 0
+  for ch in lead_plain {
+    prev_ch = last_ch
+    last_ch = ch
+    char_count += 1
+  }
+  if char_count <= 1 ||
+    !is_bold_lead_delimiter(last_ch) ||
+    is_bold_lead_delimiter(prev_ch) {
+    return None
+  }
+  if @layout.estimate_text_units(lead_plain) > 40 {
+    return None
+  }
+  let rest : Array[@ir.Inline] = []
+  let mut trimmed_first = false
+  for i = 1; i < inlines.length(); i = i + 1 {
+    let item = inlines[i]
+    if !trimmed_first {
+      trimmed_first = true
+      match item {
+        @ir.Inline::Text(text) => {
+          let stripped = strip_leading_ascii_space(text)
+          if !stripped.is_empty() {
+            rest.push(@ir.Inline::Text(stripped))
+          }
+        }
+        _ => rest.push(item)
+      }
+    } else {
+      rest.push(item)
+    }
+  }
+  if !has_visible_inlines(rest) && !has_children {
+    return None
+  }
+  Some((lead_inlines, rest))
+}
+
+///|
+fn should_render_lead_list(items : Array[@ir.ListItem]) -> Bool {
+  if items.length() < 2 {
+    return false
+  }
+  let mut matched : Int32 = 0
+  for item in items {
+    match split_bold_lead_for_render(item.inlines, !item.children.is_empty()) {
+      Some(_) => matched += 1
+      None => ()
+    }
+  }
+  matched * 2 >= items.length()
 }
 
 ///|
@@ -83,53 +327,51 @@ fn render_inlines(
 }
 
 ///|
-fn has_weak_for_compare(
-  audit : @ir.AuditSummary,
-  compare_index : Int32,
-) -> Bool {
+fn count_weak_for_compare(state : RenderState, compare_index : Int32) -> Int32 {
   if compare_index < 0 {
-    return false
+    return 0
   }
-  for sig in audit.weak_cells {
-    if sig.compare_index == compare_index {
-      return true
-    }
+  match state.weak_counts.get(compare_index) {
+    Some(count) => count
+    None => 0
   }
-  false
+}
+
+///|
+fn has_weak_for_compare(state : RenderState, compare_index : Int32) -> Bool {
+  count_weak_for_compare(state, compare_index) > 0
 }
 
 ///|
 fn is_weak_cell(
-  audit : @ir.AuditSummary,
+  state : RenderState,
   compare_index : Int32,
   criterion_index : Int32,
 ) -> Bool {
   if compare_index < 0 {
     return false
   }
-  for sig in audit.weak_cells {
-    if sig.compare_index == compare_index &&
-      sig.criterion_index == criterion_index {
-      return true
-    }
-  }
-  false
+  state.weak_cell_set.contains("\{compare_index}:\{criterion_index}")
 }
 
 ///|
 fn find_uncritical_verdict(
-  audit : @ir.AuditSummary,
+  state : RenderState,
   compare_index : Int32,
 ) -> @ir.UncriticalVerdictSignal? {
   if compare_index < 0 {
     return None
   }
-  for sig in audit.uncritical_verdicts {
-    if sig.compare_index == compare_index {
-      return Some(sig)
-    }
+  state.uncritical_by_compare.get(compare_index)
+}
+
+///|
+fn compare_verdict_label(cmp : @ir.CompareBlock) -> String {
+  if cmp.verdict_index >= 0 && cmp.verdict_index < cmp.options.length() {
+    cmp.options[cmp.verdict_index].label
+  } else {
+    cmp.verdict
   }
-  None
 }
 
 ///|
@@ -147,24 +389,19 @@ fn render_compare_block(
   buf : StringBuilder,
   cmp : @ir.CompareBlock,
   compare_index : Int32,
-  audit : @ir.AuditSummary,
+  state : RenderState,
 ) -> Unit {
-  let verdict_label = if cmp.verdict_index >= 0 &&
-    cmp.verdict_index < cmp.options.length() {
-    cmp.options[cmp.verdict_index].label
-  } else {
-    cmp.verdict
-  }
-  let has_weak = has_weak_for_compare(audit, compare_index)
+  let verdict_label = compare_verdict_label(cmp)
+  let has_weak = has_weak_for_compare(state, compare_index)
 
   buf.write_string(
     "<figure class=\"ev-compare-figure\"><div class=\"ev-table-scroll\"><table class=\"ev-compare-table\">",
   )
   buf.write_string(
-    "<caption class=\"ev-compare-caption\">Decision comparison — Recommended: ",
+    "<caption class=\"ev-compare-caption\">Decision comparison (Recommended: ",
   )
   write_escaped_text(buf, verdict_label)
-  buf.write_string("</caption>")
+  buf.write_string(")</caption>")
 
   buf.write_string(
     "<thead><tr><th scope=\"col\" class=\"ev-col-criterion\">Criterion</th>",
@@ -195,7 +432,7 @@ fn render_compare_block(
     for col_idx, rating in crit.ratings {
       let is_verdict_col = col_idx == cmp.verdict_index
       let weak_cell = is_verdict_col &&
-        is_weak_cell(audit, compare_index, crit_idx)
+        is_weak_cell(state, compare_index, crit_idx)
       buf.write_string("<td class=\"ev-cell-rating ")
       buf.write_string(rating_class(rating))
       if is_verdict_col {
@@ -221,7 +458,7 @@ fn render_compare_block(
   // Pre-attentive budget Signal 2 is mutually exclusive per compare block:
   // emit the uncritical-verdict notice ONLY when no weak cell targets this matrix.
   if !has_weak {
-    match find_uncritical_verdict(audit, compare_index) {
+    match find_uncritical_verdict(state, compare_index) {
       Some(sig) => {
         let label = if sig.verdict_label.is_empty() {
           verdict_label
@@ -307,14 +544,13 @@ fn render_tree_block(
 
   let layout_root = tree_block_to_layout(tree)
   if @layout.is_compact_tree(layout_root) {
-    let tree_id = state.next_tree_id
-    state.next_tree_id += 1
+    let svg_id = state.alloc_svg_id()
     buf.write_string(
       "<figure class=\"ev-tree-figure ev-tree-compact\"><figcaption class=\"ev-tree-caption\">",
     )
     write_escaped_text(buf, tree.title)
     buf.write_string("</figcaption><div class=\"ev-svg-scroll\">")
-    render_compact_tree_svg(buf, tree.title, layout_root, tree_id)
+    render_compact_tree_svg(buf, tree.title, layout_root, svg_id)
     buf.write_string("</div></figure>")
   } else {
     buf.write_string(
@@ -328,27 +564,8 @@ fn render_tree_block(
 }
 
 ///|
-fn is_hoisted_compare(doc : @ir.DocumentIR, cmp : @ir.CompareBlock) -> Bool {
-  for existing in doc.compares {
-    if existing == cmp {
-      return true
-    }
-  }
-  false
-}
-
-///|
-fn mark_tree_rendered(
-  doc : @ir.DocumentIR,
-  tree : @ir.TreeBlock,
-  state : RenderState,
-) -> Unit {
-  for i, existing in doc.trees {
-    if !state.rendered_trees[i] && existing == tree {
-      state.rendered_trees[i] = true
-      return
-    }
-  }
+fn is_hoisted_compare(state : RenderState, cmp : @ir.CompareBlock) -> Bool {
+  span_bucket_contains(state.hoisted_compares, cmp.span, cmp)
 }
 
 ///|
@@ -363,11 +580,67 @@ fn clamp_heading_level(level : Int32) -> Int32 {
 }
 
 ///|
+fn render_bullet_list(
+  buf : StringBuilder,
+  items : Array[@ir.ListItem],
+  state : RenderState,
+  allow_lead_list : Bool,
+  omit_hoisted_compare_ref : Bool,
+) -> Unit {
+  if allow_lead_list && should_render_lead_list(items) {
+    buf.write_string("<ul class=\"ev-list ev-lead-list\">")
+    for item in items {
+      match
+        split_bold_lead_for_render(item.inlines, !item.children.is_empty()) {
+        Some((lead, rest)) => {
+          buf.write_string(
+            "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>",
+          )
+          render_inlines(buf, lead, false)
+          buf.write_string("</strong></div><div class=\"ev-lead-val\">")
+          if has_visible_inlines(rest) {
+            render_inlines(buf, rest, false)
+          }
+          for child in item.children {
+            render_block(buf, child, state, false, omit_hoisted_compare_ref)
+          }
+          buf.write_string("</div></li>")
+        }
+        None => {
+          buf.write_string(
+            "<li class=\"ev-lead-row ev-lead-row-plain\"><div class=\"ev-lead-val\">",
+          )
+          render_inlines(buf, item.inlines, false)
+          for child in item.children {
+            render_block(buf, child, state, false, omit_hoisted_compare_ref)
+          }
+          buf.write_string("</div></li>")
+        }
+      }
+    }
+    buf.write_string("</ul>")
+    return
+  }
+
+  buf.write_string("<ul class=\"ev-list\">")
+  for item in items {
+    buf.write_string("<li>")
+    render_inlines(buf, item.inlines, false)
+    for child in item.children {
+      render_block(buf, child, state, false, omit_hoisted_compare_ref)
+    }
+    buf.write_string("</li>")
+  }
+  buf.write_string("</ul>")
+}
+
+///|
 fn render_block(
   buf : StringBuilder,
   block : @ir.Block,
-  doc : @ir.DocumentIR,
   state : RenderState,
+  allow_lead_list : Bool,
+  omit_hoisted_compare_ref : Bool,
 ) -> Unit {
   match block {
     @ir.Block::Heading(level~, text~, raw_text~) => {
@@ -392,25 +665,19 @@ fn render_block(
       render_inlines(buf, inlines, false)
       buf.write_string("</p>")
     }
-    @ir.Block::BulletList(items) => {
-      buf.write_string("<ul class=\"ev-list\">")
-      for item in items {
-        buf.write_string("<li>")
-        render_inlines(buf, item.inlines, false)
-        for child in item.children {
-          render_block(buf, child, doc, state)
-        }
-        buf.write_string("</li>")
-      }
-      buf.write_string("</ul>")
-    }
+    @ir.Block::BulletList(items) =>
+      render_bullet_list(
+        buf, items, state, allow_lead_list, omit_hoisted_compare_ref,
+      )
     @ir.Block::OrderedList(items) => {
       buf.write_string("<ol class=\"ev-list ev-list-ordered\">")
       for item in items {
         buf.write_string("<li>")
         render_inlines(buf, item.inlines, false)
         for child in item.children {
-          render_block(buf, child, doc, state)
+          render_block(
+            buf, child, state, allow_lead_list, omit_hoisted_compare_ref,
+          )
         }
         buf.write_string("</li>")
       }
@@ -453,16 +720,17 @@ fn render_block(
       buf.write_string("</tbody></table></div>")
     }
     @ir.Block::Compare(cmp) =>
-      if is_hoisted_compare(doc, cmp) {
-        buf.write_string(
-          "<p class=\"ev-compare-ref\">Decision comparison matrix is displayed in the Decision Summary above.</p>",
-        )
+      if is_hoisted_compare(state, cmp) {
+        if !omit_hoisted_compare_ref {
+          buf.write_string(
+            "<p class=\"ev-compare-ref\">Decision comparison matrix is displayed in the Alternatives lens.</p>",
+          )
+        }
       } else {
-        render_compare_block(buf, cmp, -1, doc.audit)
+        render_compare_block(buf, cmp, -1, state)
       }
-    @ir.Block::Tree(tree) => {
-      mark_tree_rendered(doc, tree, state)
-      render_tree_block(buf, tree, state)
-    }
+    @ir.Block::Tree(tree) => render_tree_block(buf, tree, state)
+    @ir.Block::Flow(flow) => render_flow_block(buf, flow, state)
+    @ir.Block::Metrics(mb) => render_metrics_block(buf, mb, state)
   }
 }

@@ -1,71 +1,136 @@
-# ErgoViz
+<h1 align="center">ErgoViz</h1>
 
-Deterministic, Zero-JS, zero-dependency single-ADR compiler for [DocDag](https://github.com/Kaikei-e/DocDag), written in [MoonBit](https://www.moonbitlang.com/) (`--target wasm`).
+<p align="center">
+  Deterministic, Zero-JS single-ADR compiler for <a href="https://github.com/Kaikei-e/DocDag">DocDag</a>, written in <a href="https://www.moonbitlang.com/">MoonBit</a> (<code>--target wasm</code>).<br />
+  Compiles one Markdown ADR into a self-contained HTML5 document with identical bytes across browsers, Node.js, and Wasmtime.
+</p>
 
-ErgoViz validates a single DocDag Architecture Decision Record (ADR) and compiles it into a self-contained HTML5 document for offline review, archiving, and printing—with zero runtime network calls, zero client-side JavaScript, and byte-for-byte identical output across browsers, Node.js, and Wasmtime.
+<p align="center">
+  <a href="https://github.com/Kaikei-e/ErgoViz/actions/workflows/adr-graph.yml"><img src="https://github.com/Kaikei-e/ErgoViz/actions/workflows/adr-graph.yml/badge.svg" alt="ADR supersedes graph" /></a>
+  <a href="https://github.com/Kaikei-e/ErgoViz/actions/workflows/harness-lint.yml"><img src="https://github.com/Kaikei-e/ErgoViz/actions/workflows/harness-lint.yml/badge.svg" alt="Agent harness &amp; boundary lint" /></a>
+  <a href="https://github.com/Kaikei-e/ErgoViz/actions/workflows/moonbit-compiler.yml"><img src="https://github.com/Kaikei-e/ErgoViz/actions/workflows/moonbit-compiler.yml/badge.svg" alt="MoonBit compiler &amp; dual-host verification" /></a>
+</p>
 
-## Why ErgoViz & the Two-Plane Contract
+<p align="center"><img src="docs/images/readme/hero.webp" alt="ErgoViz Overview and Flow on desktop alongside Tradeoffs and Unknowns spotlight on mobile" width="100%" /></p>
 
-ErgoViz is a pure compiler (`compile(source, options) -> Result[String, Array[Diagnostic]]`) split into two stages—Layer 1 (`parse_and_validate`) and Layer 2 (`render_html`). It never summarizes, rewrites, or guesses from prose; every summary card, comparison table, and tree diagram is mapped strictly from explicit document syntax. Cross-document graph checks (`depends-on`, `supersedes`, cycle detection, immutability) remain the single responsibility of `docdag validate`.
+<p align="center"><a href="#what-ergoviz-does">What ErgoViz does</a> · <a href="#screens">Screens</a> · <a href="#quick-start">Quick start</a> · <a href="#input-format">Input format</a> · <a href="#output--wasm-abi">Output &amp; WASM ABI</a> · <a href="#repository-map">Repository map</a> · <a href="#development">Development</a> · <a href="#adrs">ADRs</a></p>
 
-Validation follows a **Two-Plane Contract**:
+## What ErgoViz does
 
-- **Plane 1 — Structural Integrity (Fail-Closed)**: Any single-document structural error (missing or malformed frontmatter, invalid calendar date, missing or out-of-order required H2 sections, malformed `ev-compare` / `ev-tree` syntax, mismatched comparison columns, unknown `verdict`, or invalid `[[NNNNNN]]` reference syntax) aborts compilation with sorted line/column diagnostics and emits **no HTML**.
-- **Plane 2 — Epistemic Uncertainty (Fail-Open + Non-Blocking Audit Signals)**: Unknowns are first-class values rather than errors so early `status: proposed` ADRs are never pressured into fake certainty. Explicit `### Unknowns` / `### 未確認` entries and `?` cells in `ev-compare` are surfaced prominently above the fold alongside two deterministic, non-blocking visual audit signals computed without extra syntax:
-  1. Highlighting `verdict` cells rated `低`/`low`, `?`, or lower than an alternative.
-  2. Flagging when the `verdict` scores highest on every criterion while `### Cons / Tradeoffs` is empty.
+ErgoViz is a pure two-stage compiler (`compile(source, options) -> Result[String, Array[Diagnostic]]`): Layer 1 (`parse_and_validate`) checks one ADR against a strict schema, and Layer 2 (`render_html`) emits a single offline HTML5 file with inline CSS, inline integer-coordinate SVGs, and zero external dependencies (`moonbitlang/core` only; hosts and repo scripts use stdlib only).
 
-## Key Guarantees
+**What it does not do:**
+- No cross-document graph checks (`depends-on`, `supersedes`, cycle detection, immutability). Run `docdag validate` for corpus integrity.
+- No LLM summarization, prose rewriting, or heuristic extraction. Every summary card, slot, table, and diagram maps directly from explicit document syntax.
+- No runtime JavaScript, no `<form>` elements, no network calls, and no inline `style="..."` attributes in emitted HTML or SVG.
 
-- **Zero external dependencies**: Core compiler packages depend only on `moonbitlang/core` (custom strict YAML subset parser, ADR-scoped Markdown parser, pure MoonBit FIPS 180-4 SHA-256 + Base64, and clean-room Reingold–Tilford compact tree layout with UAX #11 East Asian Width estimation). Host wrappers (`hosts/js/`, `hosts/wasmtime/runner.wat`) and repo tooling (`scripts/harness/`) also carry zero third-party dependencies.
-- **Zero host imports & minimal Core WASM ABI**: The release linear-memory module (`wasm_abi.wasm`) declares **zero** WebAssembly imports and exports five symbols: `memory`, `alloc`, `dealloc`, `compile_utf8`, and `compile_utf8_with_config`. Both `compile_utf8(ptr, len, flags)` (default Profile A) and `compile_utf8_with_config(doc_ptr, doc_len, cfg_ptr, cfg_len, flags)` (optional `docdag.yaml` schema injection; `cfg_len == 0` falls back to default Profile A) return an 8-byte little-endian envelope `[status: u32, payload_len: u32, payload: utf8]` (`status = 0` for UTF-8 HTML5, `status = 1` for sorted UTF-8 JSON diagnostics). Malformed UTF-8, invalid bounds, inputs over 4 MiB, and unknown reserved flag bits return structured diagnostics instead of trapping.
-- **Self-contained Zero-JS HTML5 & strict `<meta>` CSP**: Output embeds a single fixed `<style>` block and places a strict `<meta http-equiv="Content-Security-Policy">` as the very first child of `<head>`:
-  - `default-src 'none'; script-src 'none'; object-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'; style-src-elem 'sha256-<base64>'; style-src-attr 'none';`
-  - Zero inline `style="..."` attributes anywhere in HTML or SVG, zero external resource URLs, raw HTML escaped as text, unsafe link schemes (`javascript:`, `data:`, `vbscript:`) neutralized, and `rel="noopener noreferrer"` added to external links.
-- **Byte-for-byte SHA-256 determinism**: The same `.wasm` binary produces SHA-256-identical UTF-8 output across browsers, Node.js, and Wasmtime—using explicit `@utf8.encode` / `@utf8.decode` boundaries, integer SVG coordinates, explicit sorting, and zero clock, locale, or RNG dependencies.
+**Two-Plane validation:**
+- **Plane 1 (Structural Integrity, fail-closed):** Missing or invalid YAML frontmatter, invalid calendar dates, missing or out-of-order required headings, malformed `ev-*` blocks, unknown `verdict` keys, mismatched comparison columns, unclosed fences, or invalid `[[NNNNNN]]` references abort compilation and return sorted JSON diagnostics with no HTML output.
+- **Plane 2 (Epistemic Uncertainty, fail-open):** Explicit `Unknowns` entries and `?` rating cells are kept as first-class data rather than errors, accompanied by two non-blocking audit signals computed from `ev-compare`:
+  1. Flags `verdict` cells rated `低`/`low`, `?`, or lower than another option.
+  2. Flags when `verdict` is rated `高`/`high` on every criterion while `Cons / Tradeoffs` has no meaningful entries.
 
-## Input Format (Profile A & Typed Blocks)
+## Screens
 
-ErgoViz compiles **Profile A** (DocDag-compatible ADR) documents:
+Every screenshot below is real Zero-JS HTML compiled by `wasm_abi.wasm` from the synthetic fixture in [`fixtures/readme-sample-adr.md`](fixtures/readme-sample-adr.md).
 
-- **Frontmatter**: Strict YAML subset (no anchors, aliases, merge keys, tags, or implicit type coercion; quote scalars containing `: `). Required keys: `title`, `date` (`YYYY-MM-DD`), `status` (`proposed | accepted | superseded | withdrawn`), `affected_components` (non-empty string list). Optional keys: `tags`, `depends-on`, `supersedes` (6-digit zero-padded IDs).
-- **Optional `docdag.yaml` schema injection**: Pass a target repository's `docdag.yaml` (`--config <docdag.yaml>` on Node CLI, `configYaml` on JS ESM, or `ERGOVIZ_CONFIG_LEN` on Wasmtime) to override `id_width` (1–12 digits), `status_values`, `fields`, `edges`, and `sections` (including `|` heading aliases and ordering) while keeping Plane 1 Fail-Closed validation and zero host filesystem I/O.
-- **Required H2 sections (fixed order)**: `## Status`, `## Context`, `## Decision`, `## Consequences` (additional H2 sections such as `## Related ADRs` are permitted).
-- **Explicit `## Consequences` H3 slots**: `### Unknowns` (or `### 未確認`), `### Revisit Threshold` (or `### 決定を覆す条件` / `### 決定を覆す条件（Threshold）`), and `### Cons / Tradeoffs` (plus `### Pros`).
-- **`ev-compare` blocks**: `options` (≥ 2 keys), `criteria` (`- <name>: [<ratings...>]` matching option count), and `verdict` (must exist in `options`). Allowed rating tokens are `{低, 中, 高, ?}` and English aliases `{low, mid, high, ?}`, where higher (`高` / `high`) is always more desirable.
-- **`ev-tree` blocks**: `title` and non-empty `children` (scalar leaf or `label:` + optional `note:` + optional `children:`). Flat depth-1 lists render as structured lists; compact trees within compile-time node/depth/width bounds render as accessible inline SVG; larger or long-label trees automatically fall back to HTML+CSS orthogonal connector trees.
+<table>
+  <tr><td width="50%" align="center"><img src="docs/images/readme/alternatives-desktop.webp" alt="Alternatives desktop view with ev-compare table and bold-lead list" width="100%" /><br /><sub><b>Alternatives</b> · <code>ev-compare</code> SVG pips, verdict highlight, and 2-column bold-lead rows</sub></td><td width="50%" align="center"><img src="docs/images/readme/evidence-desktop.webp" alt="Evidence and Context desktop view with ev-metrics stacked breakdown and range bars" width="100%" /><br /><sub><b>Evidence &amp; Context</b> · <code>ev-metrics</code> breakdown and latency range SVGs</sub></td></tr>
+  <tr><td width="50%" align="center"><img src="docs/images/readme/graph-desktop.webp" alt="Graph and Full Text desktop view with auto-generated ADR dependency SVG" width="100%" /><br /><sub><b>Graph &amp; Full Text</b> · auto-generated ADR dependency SVG and archive</sub></td><td width="50%" align="center"><img src="docs/images/readme/dark-desktop.webp" alt="Dark mode Overview and Flow view with ev-flow swimlane diagram" width="100%" /><br /><sub><b>Dark mode &amp; <code>ev-flow</code></b> · <code>prefers-color-scheme: dark</code> and swimlane SVG</sub></td></tr>
+</table>
+
+## Quick start
+
+### Build and Node.js CLI
+
+Requires the [MoonBit toolchain](https://www.moonbitlang.com/download/) (`moon`). `hosts/js/cli.mjs` reads UTF-8 Markdown from `stdin`, writes UTF-8 HTML5 (`exit 0`) or JSON diagnostics (`exit 1`) to `stdout`, and accepts `--wasm`, `--config`, `--expand-all`, and `--flags <int>`:
+
+```bash
+moon build --target wasm --release
+WASM=_build/wasm/release/build/wasm_abi/wasm_abi.wasm
+
+node hosts/js/cli.mjs --wasm "$WASM" < docs/ADR/000003.md > adr-000003.html
+node hosts/js/cli.mjs --wasm "$WASM" --expand-all < docs/ADR/000003.md > adr-print.html
+node hosts/js/cli.mjs --wasm "$WASM" --config path/to/docdag.yaml < path/to/0001.md > adr.html
+```
+
+### Wasmtime (WASI Preview 1)
+
+`hosts/wasmtime/runner.wat` preloads `wasm_abi.wasm` directly with no `--dir` capabilities. Pass `ERGOVIZ_FLAGS=1` for `--expand-all`; for schema injection, prepend `docdag.yaml` to `stdin` and set `ERGOVIZ_CONFIG_LEN` to its byte length:
+
+```bash
+WASM=_build/wasm/release/build/wasm_abi/wasm_abi.wasm
+wasmtime run --preload ergoviz="$WASM" hosts/wasmtime/runner.wat < docs/ADR/000003.md > adr.html
+wasmtime run --preload ergoviz="$WASM" --env ERGOVIZ_FLAGS=1 hosts/wasmtime/runner.wat \
+  < docs/ADR/000003.md > adr-print.html
+
+CFG_LEN=$(wc -c < path/to/docdag.yaml | tr -d ' ')
+cat path/to/docdag.yaml path/to/0001.md | wasmtime run --preload ergoviz="$WASM" \
+  --env "ERGOVIZ_CONFIG_LEN=${CFG_LEN}" hosts/wasmtime/runner.wat > adr.html
+```
+
+### Browser / Node.js ESM
+
+`hosts/js/ergoviz-wasm.mjs` checks zero host imports, manages `alloc`/`dealloc`, and accepts a `Response`, `Uint8Array`, `ArrayBuffer`, or `WebAssembly.Module` (raw byte helpers: `compileRawBytes`, `compileRawBytesWithConfig`):
+
+```js
+import { loadErgoViz } from "./hosts/js/ergoviz-wasm.mjs";
+
+const ergoviz = await loadErgoViz(await fetch("./wasm_abi.wasm"));
+const result = ergoviz.compile(markdownText, {
+  expandAll: false,
+  configYaml: docdagYamlText, // optional; omit for default Profile A
+});
+
+if (result.ok) {
+  console.log(result.html); // exact UTF-8 bytes in result.rawBytes
+} else {
+  console.error(result.diagnostics); // sorted [{ code, plane, line, col, message }]
+}
+```
+
+## Input format
+
+**Profile A frontmatter:** Parsed by a strict YAML subset (no anchors, aliases, merge keys, tags, flow mappings, tabs, or implicit type coercion; quote scalars containing `: `). Required keys: `title`, `date` (`YYYY-MM-DD`), `status` (`proposed | accepted | superseded | withdrawn`), `affected_components` (non-empty string list). Optional keys: `tags`, `depends-on`, `supersedes` (6-digit zero-padded IDs).
+
+**`docdag.yaml` schema injection:** Passing a repository's `docdag.yaml` overrides `id_width` (`1..=12`), `status_values`, `fields`, `edges`, and `sections` (heading level `1..=6`, `|` aliases, and ordering) under the same Plane 1 validation without host filesystem I/O.
+
+**Headings and Markdown features:**
+- Default required H2 order: `Status`, `Context`, `Decision`, `Consequences`. Recognized section aliases route directly to lenses: `Status` (`ステータス`), `Context` (`コンテキスト`), `Decision` (`決定`), `Consequences` (`影響とトレードオフ`, `帰結`), `Evidence` (`Benchmarks`, `根拠`, `根拠（調査結果・出典）`), `Alternatives` (`Considered Alternatives`, `Alternatives Considered`, `Options Considered`, `検討した代替案`, `代替案と棄却理由`), `Related` (`Related ADRs`, `Related Decisions`, `関連ADR`, `関連 ADR`). Any other H2 is kept in `Graph & Full Text`.
+- **Nested list tables:** Indented GFM pipe tables (header row + `| --- |` delimiter) inside bullet or ordered lists are parsed as tables with inline formatting and `id_width` reference checks inside cells.
+- **Two-column bold-lead lists:** List items starting with bold text ending in one delimiter (`。`, `：`, `:`, `.`) with UAX #11 width `<= 40` units and trailing body text or child blocks render in a 2-column key/value grid on desktop and stack on mobile.
+
+### Allowlisted slot keywords
+
+Slots are extracted strictly by exact match after stripping at most one trailing punctuation character (`。`, `：`, `:`, `.`). Placeholders (`""`, `"-"`, `"なし"`, `"none"`, `"n/a"`) are ignored. Under `Consequences`, both `section_level + 1` headings (default H3) and bold-lead list items (outside an allowlisted H3) populate all five slots; under `Context` and `Evidence`, bold-lead list items populate `Unknowns` only.
+
+| Slot | Allowed exact keywords |
+|---|---|
+| **Unknowns** | `Unknowns`, `Unverified`, `Open Questions`, `未確認`, `未確認事項`, `確かめていないこと` |
+| **Revisit Threshold** | `Revisit Threshold`, `Verification Gates`, `決定を覆す条件`, `決定を覆す条件（Threshold）`, `今後の検証ゲート`, `見直し条件` |
+| **Pros** | `Pros`, `Gains`, `Benefits`, `得るもの`, `メリット`, `利点` |
+| **Cons / Tradeoffs** | `Cons`, `Cons / Tradeoffs`, `Tradeoffs`, `Losses`, `失うもの`, `デメリット`, `トレードオフ` |
+| **Risks** | `Risks`, `Accepted Risks`, `引き受けるリスク`, `リスク` |
+
+### Typed `ev-*` fenced blocks
+
+All four `ev-*` fences use the strict YAML subset parser and reject unknown or duplicate keys in Plane 1.
+
+| Block | Required keys | Optional keys & enums | Limits & SVG fallback |
+|---|---|---|---|
+| `ev-compare` | `options` (`>= 2` `key: label`), `criteria` (`>= 1` `- name: [ratings]`), `verdict` (declared option key) | Ratings: `低`, `中`, `高`, `low`, `mid`, `high`, `?` (higher is better) | Rating count must match `options`; unique criterion names |
+| `ev-tree` | `title`, `children` (non-empty) | Node: scalar label, or mapping (`label`, `note?`, `children?`) | Flat depth-1 renders as list; SVG if `<= 15` nodes, depth `1..=4`, `label <= 24` and `note <= 28` UAX #11 units, else HTML+CSS tree |
+| `ev-flow` | `title`, `steps` (`1..=32`) | `lanes` (`0..=8`: `id`, `label`), `edges` (`0..=64`: `from`, `to`, `label?`; omit for sequential chain, `edges: []` for none). Step: `id`, `label`, `lane?`, `note?`, `kind?` (`step` \| `gate` \| `start` \| `end`, default `step`), `zone?` (`neutral` \| `reversible` \| `gate` \| `irreversible`, default `neutral`) | Unique lane/step `id`s; `lane`/`from`/`to` must be declared. SVG if `<= 12` steps, `<= 5` lanes, `label <= 40` and `note <= 48` UAX #11 units, else HTML fallback |
+| `ev-metrics` | `title`, plus non-empty `breakdown` and/or `bars` | `unit`, `breakdown` (`1..=16`: `label`, `value`, `tone?`, sum `> 0`, default `neutral`), `bars` (`1..=32`: `label`, `value` XOR `min`+`max` with `min <= max`, `note?`, `tone?`, default `accent`), `threshold` (`value`, `label?`; requires `bars`, `value > 0`). `tone`: `ok \| warn \| danger \| accent \| neutral` | Non-negative decimal `0..=1_000_000_000`, up to 3 fractional digits (`Int64` milli-units, no floats). `threshold > 2 * max(bars)` clamps to a right-edge break guide |
 
 ````markdown
----
-title: Choose Core WASM ABI for ADR compilation
-date: 2026-06-15
-status: proposed
-affected_components:
-  - compiler
-tags:
-  - wasm
-depends-on:
-  - "000003"
----
-
-## Status
-
-Proposed (depends on [[000003]]).
-
-## Context
-
-Compile a single DocDag ADR to self-contained HTML across browsers and CLI hosts.
-
-## Decision
-
 ```ev-compare
 options:
   linear: Linear WASM
   gc: WasmGC
 criteria:
-  - Portability: [高, 低]
-  - Memory efficiency: [中, ?]
-  - Runtime compatibility: [high, mid]
+  - Portability: [high, low]
+  - Memory use: [mid, ?]
 verdict: linear
 ```
 
@@ -74,157 +139,123 @@ title: Compiler Pipeline
 children:
   - label: Layer 1
     note: Fail-closed
-    children:
-      - YAML subset
-      - Markdown
+    children: [YAML subset, Markdown]
   - label: Layer 2
     note: Zero-JS
-    children:
-      - HTML5 & CSP
-      - Compact SVG
+    children: [HTML5 and CSP, Compact SVG]
 ```
 
-## Consequences
+```ev-flow
+title: Dual-Write Migration
+lanes:
+  - id: app
+    label: Application
+  - id: db
+    label: Storage
+steps:
+  - id: dual
+    label: Enable dual write
+    lane: app
+    kind: start
+    zone: reversible
+  - id: check
+    label: Verify parity
+    note: Zero drift for 7d
+    kind: gate
+    zone: gate
+  - id: drop
+    label: Drop legacy table
+    lane: db
+    kind: end
+    zone: irreversible
+edges:
+  - from: dual
+    to: check
+  - from: check
+    to: drop
+    label: pass
+```
 
-### Pros
-
-- Identical `.wasm` output across browsers, Node.js, and Wasmtime.
-
-### Cons / Tradeoffs
-
-- Host wrappers explicitly manage `alloc` / `dealloc` buffers.
-
-### Unknowns
-
-- Peak memory usage on very large ADRs (> 1 MiB).
-
-### Revisit Threshold
-
-- Revisit if WasmGC Component Model reaches universal browser and Wasmtime support.
+```ev-metrics
+title: Compile Latency (p95)
+unit: ms
+breakdown:
+  - label: Parse and validate
+    value: 1.4
+    tone: accent
+  - label: Layout and render
+    value: 2.1
+    tone: ok
+bars:
+  - label: Small ADR
+    value: 3.5
+    tone: ok
+  - label: Large ADR
+    min: 11.2
+    max: 14.8
+    note: 200 KB input
+    tone: warn
+threshold:
+  value: 50
+  label: Budget
+```
 ````
 
-## Quickstart
+## Output & WASM ABI
 
-### 1. Build the Core WASM binary
+- **Zero-JS 5-lens console:** Sections and `ev-*` blocks route to up to five CSS `:checked` radio views (`<input type="radio" name="ev-lens">` + `<label>`, no `<form>`). Empty optional lenses are omitted; `Graph & Full Text` is always shown.
+  1. `Overview & Flow` (default): summary, `Unknowns` card/count, Plane 2 signals, `ev-flow`, `ev-tree`, `Decision`, `Status`.
+  2. `Alternatives`: `ev-compare` table (discrete SVG pips, verdict highlight, Plane 2 warnings) and `Alternatives` sections.
+  3. `Tradeoffs & Unknowns`: 4-quadrant board (`Gains / Pros`, `Losses / Cons & Tradeoffs`, `Accepted Risks`, `Unknowns & Verification Gates`), remaining `Consequences` blocks, and a pure-CSS `Spotlight unknowns & gates` checkbox.
+  4. `Evidence & Context`: `ev-metrics` SVGs and `Evidence` / `Context` sections.
+  5. `Graph & Full Text`: auto-generated ADR dependency graph, `Related` sections, and verbatim archive of all sections (including unknown H2s) in independent `<details>` elements.
+- **Expand / print & media support:** `--expand-all` (`flags & 1`) and `@media print` stack all active lenses vertically and set `open` on `<details>`. `<html lang>` is set to `"ja"` if the title or headings contain Hiragana/Katakana (`U+3040..U+30FF`), else `"en"`. Includes `prefers-color-scheme: dark`, `forced-colors: active`, and `prefers-reduced-motion: reduce`.
+- **ADR dependency graph:** Automatically combines `supersedes`, `depends-on`, and deduplicated body `[[NNNNNN]]` refs sorted by Unicode scalar, keeping the highest-precedence edge per ID (`supersedes` > `depends-on` > `ref`). Renders an inline orthogonal SVG for `1..=24` referenced nodes and falls back to an HTML list above 24.
+- **Strict `<meta>` CSP:** Single static `<style>` block; first child of `<head>` is:
+  `default-src 'none'; script-src 'none'; object-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'; style-src-elem 'sha256-<base64>'; style-src-attr 'none';`
+  Raw HTML is escaped as text, `javascript:`/`data:`/`vbscript:` links are neutralized, external links add `rel="noopener noreferrer"`, and no `style="..."` or `url(#...)` attributes are emitted.
+- **Core WASM ABI:** Zero host imports. Five exports: `memory`, `alloc`, `dealloc`, `compile_utf8(ptr, len, flags)`, and `compile_utf8_with_config(doc_ptr, doc_len, cfg_ptr, cfg_len, flags)` (`cfg_len == 0` uses default Profile A). Both return an 8-byte little-endian envelope `[status: u32, payload_len: u32, payload: utf8]` (`0` = HTML5, `1` = sorted JSON diagnostics). Invalid UTF-8, bad bounds, inputs over 4 MiB, and unknown flag bits return diagnostics instead of trapping.
+- **Exit codes (`cli.mjs` / `runner.wat`):** `0` = compiled HTML5 on `stdout`; `1` = validation/ABI JSON diagnostics on `stdout`; `2` = CLI usage, env-var, or host error (`stderr` on `cli.mjs`).
 
-Requires the [MoonBit toolchain](https://www.moonbitlang.com/download/) (`moon`).
-
-```bash
-moon build --target wasm --release
-```
-
-This produces `_build/wasm/release/build/wasm_abi/wasm_abi.wasm`.
-
-### 2. Compile via Node.js CLI
-
-`hosts/js/cli.mjs` reads UTF-8 Markdown from `stdin` and writes UTF-8 HTML5 (exit `0`) or JSON diagnostics (exit `1`) to `stdout` (host/usage errors exit `2` on `stderr`).
-
-```bash
-# Default (supplementary <details> sections collapsed)
-node hosts/js/cli.mjs --wasm _build/wasm/release/build/wasm_abi/wasm_abi.wasm \
-  < docs/ADR/000003.md > adr-000003.html
-
-# Print / archive mode (sets flag bit 0: open all <details>)
-node hosts/js/cli.mjs --wasm _build/wasm/release/build/wasm_abi/wasm_abi.wasm \
-  --expand-all < docs/ADR/000003.md > adr-000003-print.html
-
-# Multi-repository schema injection via docdag.yaml
-node hosts/js/cli.mjs --wasm _build/wasm/release/build/wasm_abi/wasm_abi.wasm \
-  --config path/to/docdag.yaml < path/to/0001.md > adr-0001.html
-```
-
-### 3. Compile via Wasmtime (WASI Preview 1)
-
-`hosts/wasmtime/runner.wat` preloads the same `.wasm` binary with zero build steps, supports `ERGOVIZ_FLAGS=1` for `--expand-all`, and accepts optional `ERGOVIZ_CONFIG_LEN=<bytes>` (prepending raw `docdag.yaml` bytes on `stdin` so `--dir` filesystem capabilities are never required):
-
-```bash
-# Default
-wasmtime run --preload ergoviz=_build/wasm/release/build/wasm_abi/wasm_abi.wasm \
-  hosts/wasmtime/runner.wat < docs/ADR/000003.md > adr-000003.html
-
-# Print / archive mode (ERGOVIZ_FLAGS=1)
-wasmtime run --preload ergoviz=_build/wasm/release/build/wasm_abi/wasm_abi.wasm \
-  --env ERGOVIZ_FLAGS=1 hosts/wasmtime/runner.wat \
-  < docs/ADR/000003.md > adr-000003-print.html
-
-# Multi-repository schema injection via ERGOVIZ_CONFIG_LEN (no --dir needed)
-CFG_LEN=$(wc -c < path/to/docdag.yaml | tr -d ' ')
-cat path/to/docdag.yaml path/to/0001.md | \
-  wasmtime run --preload ergoviz=_build/wasm/release/build/wasm_abi/wasm_abi.wasm \
-    --env "ERGOVIZ_CONFIG_LEN=${CFG_LEN}" hosts/wasmtime/runner.wat > adr-0001.html
-```
-
-### 4. Browser / Node.js ESM API
-
-`hosts/js/ergoviz-wasm.mjs` validates zero host imports, manages `alloc`/`dealloc`, exposes `compileRawBytes` and `compileRawBytesWithConfig` for raw byte callers, and works with `Response`, `Uint8Array`, `ArrayBuffer`, or `WebAssembly.Module`:
-
-```js
-import { loadErgoViz } from "./hosts/js/ergoviz-wasm.mjs";
-
-const ergoviz = await loadErgoViz(await fetch("./wasm_abi.wasm"));
-const result = ergoviz.compile(markdownText, {
-  expandAll: false,
-  // Optional: inject a repository's docdag.yaml text (omit for default Profile A)
-  configYaml: docdagYamlText,
-});
-
-if (result.ok) {
-  // Self-contained Zero-JS HTML5 string (result.rawBytes holds exact UTF-8 bytes)
-  console.log(result.html);
-} else {
-  // Sorted array of { code, plane, line, col, message }
-  console.error(result.diagnostics);
-}
-```
-
-## Repository Layout
+## Repository map
 
 ```text
-moon.mod               # Root MoonBit module manifest (source = "src", preferred_target = "wasm")
+moon.mod               # Root MoonBit manifest (source = "src", preferred_target = "wasm")
 docdag.yaml            # DocDag v0.9 schema and graph rules for docs/ADR/
 src/
-  ir/                  # DocumentIR, CorpusSchema, RenderOptions, Diagnostic, deterministic JSON serializer
-  yaml/                # Zero-dependency strict YAML subset parser with line/col spans
-  markdown/            # ADR-scoped Markdown parser (blocks, inlines, ev-* fences, [[NNNNNN]] refs)
-  validate/            # Layer 1 Two-Plane validator (Profile A, docdag.yaml schema, ev-compare, ev-tree)
-  crypto/              # Pure MoonBit FIPS 180-4 SHA-256 and Base64 for CSP <style> hashing
-  layout/              # UAX #11 width estimator & clean-room Reingold-Tilford compact tree layout
-  render/              # Layer 2 Zero-JS HTML5/CSS/SVG emitter with strict <meta> CSP & XSS defenses
-  compiler/            # Pure top-level pipeline: parse_and_validate, render_html, compile, compile_with_config
-  wasm_abi/            # Core WASM linear-memory ABI exports (memory, alloc, dealloc, compile_utf8, compile_utf8_with_config)
+  ir/                  # DocumentIR, CorpusSchema, RenderOptions, Diagnostic, JSON serializer
+  yaml/                # Strict YAML subset parser with line/col spans
+  markdown/            # ADR-scoped Markdown parser (nested list tables, ev-* fences, [[NNNNNN]])
+  validate/            # Layer 1 Two-Plane validator (Profile A, docdag.yaml, slots, ev-* blocks)
+  crypto/              # FIPS 180-4 SHA-256 and Base64 for CSP <style> hashing
+  layout/              # UAX #11 width, Reingold-Tilford tree, flow, metrics, and dep graph layouts
+  render/              # Layer 2 Zero-JS 5-lens HTML5/CSS/SVG emitter and strict <meta> CSP
+  compiler/            # Top-level pipeline: parse_and_validate, render_html, compile, compile_with_config
+  wasm_abi/            # Core WASM linear-memory ABI (5 exports, 0 imports)
 hosts/
-  js/                  # Zero-dependency ESM wrapper (ergoviz-wasm.mjs) and Node.js CLI (cli.mjs)
-  wasmtime/            # WASI Preview 1 WAT runner (runner.wat) for wasmtime --preload
-scripts/
-  harness/             # Stdlib-only Python 3 agent harness CLI (ergoviz-harness)
-  lint/                # Canonical lint entry point (run.sh)
-tests/                 # Pytest suites for dual-host WASM parity/security and agent harness
-docs/ADR/              # Architecture Decision Records (000001–000008, managed via docdag)
+  js/                  # ESM wrapper (ergoviz-wasm.mjs) and Node.js CLI (cli.mjs)
+  wasmtime/            # WASI Preview 1 WAT runner (runner.wat)
+scripts/               # Stdlib Python agent harness (harness/) and lint runner (lint/run.sh)
+tests/                 # Pytest suites for harness checks and Node.js/Wasmtime parity & security
+fixtures/              # Synthetic sample ADR fixtures (including readme-sample-adr.md)
+docs/ADR/              # Architecture Decision Records (000001-000009, queried via docdag)
 ```
 
-## Development & Verification
+## Development
 
-Run from the repository root (requires `moon`, `node`, `wasmtime`, `docdag`, and `pytest`):
+Requires `moon`, `node`, `wasmtime`, `docdag`, and `pytest`. Run from the repository root:
 
 ```bash
-# MoonBit formatting, type checking, and unit tests
 moon fmt --check
 moon check --target wasm --deny-warn
 moon test --target wasm
-
-# Full pytest suite (agent harness + Node.js/Wasmtime dual-host parity & security audit)
 python3 -m pytest -q tests
-
-# Unified repository lint gate (adr, harness, workflow-safety, moonbit, hygiene)
 ./scripts/lint/run.sh repo
-
-# Inspect binding ADRs via DocDag
-docdag query --binding
+docdag validate --immutable-since origin/main
+docdag lint --strict
 ```
 
-## Architecture Decision Records
-
-Design contracts live under `docs/ADR/` and are validated by DocDag (`docdag.yaml`):
+## ADRs
 
 | ADR | Summary | Status | Affected Components |
 |---|---|---|---|
@@ -235,8 +266,17 @@ Design contracts live under `docs/ADR/` and are validated by DocDag (`docdag.yam
 | [000005](docs/ADR/000005.md) | MoonBit linear WASM target, determinism rules, and minimal Core WASM UTF-8 ABI | `accepted` | `compiler`, `tooling` |
 | [000006](docs/ADR/000006.md) | Single self-contained Zero-JS HTML/CSS/SVG output contract and strict `<meta>` CSP | `accepted` | `compiler` |
 | [000007](docs/ADR/000007.md) | Core WASM UTF-8 envelope format and `flags` bitmask contract | `accepted` | `compiler`, `tooling` |
-| [000008](docs/ADR/000008.md) | Multi-repository ADR support via `docdag.yaml` schema injection and backward-compatible WASM ABI extension | `accepted` | `compiler`, `tooling` |
+| [000008](docs/ADR/000008.md) | Multi-repository ADR support via `docdag.yaml` schema injection and WASM ABI extension | `accepted` | `compiler`, `tooling` |
+| [000009](docs/ADR/000009.md) | Zero-JS 5-lens console UI, allowlisted slot extraction, nested list tables, and `ev-flow` / `ev-metrics` blocks | `accepted` | `compiler`, `docs` |
+
+## Limitations
+
+- Single-document scope only: referenced `[[NNNNNN]]` IDs are checked for digit width, not existence in the repository.
+- Input size is capped at 4 MiB (`4_194_304` UTF-16 code units).
+- `img-src 'none'` forbids external and `data:` raster images; only compiler-generated inline SVGs are rendered.
+- `ev-metrics` accepts non-negative decimals up to `1_000_000_000` with at most 3 fractional digits; negative values and scientific notation are rejected.
+- CSS tab switching uses `:checked` and `:has()` selectors; `--expand-all` produces a static expanded document for older viewers and archiving.
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE)

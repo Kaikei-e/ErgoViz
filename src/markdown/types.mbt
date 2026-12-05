@@ -1,7 +1,7 @@
 ///|
 /// Single item inside a raw Markdown list, holding inline content and any
-/// nested child blocks (sub-lists, code fences, `ev-*` blocks, or continuation
-/// paragraphs).
+/// nested child blocks (sub-lists, tables, code fences, `ev-*` blocks, or
+/// continuation paragraphs).
 #derive(Eq, Debug)
 pub(all) struct RawListItem {
   inlines : Array[@ir.Inline]
@@ -26,6 +26,8 @@ pub(all) enum RawBlock {
   CodeBlock(lang~ : String, code~ : String, span~ : @ir.Span)
   EvCompareRaw(body~ : String, content_span~ : @ir.Span, fence_span~ : @ir.Span)
   EvTreeRaw(body~ : String, content_span~ : @ir.Span, fence_span~ : @ir.Span)
+  EvFlowRaw(body~ : String, content_span~ : @ir.Span, fence_span~ : @ir.Span)
+  EvMetricsRaw(body~ : String, content_span~ : @ir.Span, fence_span~ : @ir.Span)
   Table(
     headers~ : Array[Array[@ir.Inline]],
     rows~ : Array[Array[Array[@ir.Inline]]],

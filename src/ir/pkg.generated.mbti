@@ -43,6 +43,16 @@ pub(all) enum Block {
   Table(headers~ : Array[Array[Inline]], rows~ : Array[Array[Array[Inline]]])
   Compare(CompareBlock)
   Tree(TreeBlock)
+  Flow(FlowBlock)
+  Metrics(MetricsBlock)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BreakdownItem {
+  label : String
+  value_milli : Int64
+  raw_value : String
+  tone : MetricTone
 }
 
 #derive(Eq, @debug.Debug)
@@ -105,10 +115,14 @@ pub(all) struct DocumentIR {
   sections : Array[Section]
   compares : Array[CompareBlock]
   trees : Array[TreeBlock]
+  flows : Array[FlowBlock]
+  metrics : Array[MetricsBlock]
   unknowns : Array[Block]
   unknown_items : Array[String]
   revisit_thresholds : Array[Block]
+  pros : Array[Block]
   cons_tradeoffs : Array[Block]
+  risks : Array[Block]
   adr_refs : Array[String]
   audit : AuditSummary
 }
@@ -120,6 +134,58 @@ pub(all) struct FieldSpec {
   is_list : Bool
   min_items : Int32
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowBlock {
+  title : String
+  lanes : Array[FlowLane]
+  steps : Array[FlowStep]
+  edges : Array[FlowEdge]
+  span : Span
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowEdge {
+  from : String
+  to : String
+  label : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowLane {
+  id : String
+  label : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowStep {
+  id : String
+  label : String
+  lane : String?
+  note : String?
+  kind : FlowStepKind
+  zone : FlowZone
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlowStepKind {
+  Step
+  Gate
+  Start
+  End
+}
+pub fn FlowStepKind::as_str(Self) -> String
+pub fn FlowStepKind::parse(String) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlowZone {
+  Reversible
+  Gate
+  Irreversible
+  Neutral
+}
+pub fn FlowZone::as_str(Self) -> String
+pub fn FlowZone::parse(String) -> Self?
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Frontmatter {
@@ -150,6 +216,48 @@ pub(all) struct ListItem {
 pub fn ListItem::simple(Array[Inline]) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) struct MetricBarItem {
+  label : String
+  value : MetricBarValue
+  note : String?
+  tone : MetricTone
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MetricBarValue {
+  Single(value_milli~ : Int64, raw~ : String)
+  Range(min_milli~ : Int64, max_milli~ : Int64, raw_min~ : String, raw_max~ : String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MetricThreshold {
+  value_milli : Int64
+  raw_value : String
+  label : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MetricTone {
+  Ok
+  Warn
+  Danger
+  Accent
+  Neutral
+}
+pub fn MetricTone::as_str(Self) -> String
+pub fn MetricTone::parse(String) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MetricsBlock {
+  title : String
+  unit : String?
+  breakdown : Array[BreakdownItem]
+  bars : Array[MetricBarItem]
+  threshold : MetricThreshold?
+  span : Span
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Plane {
   Plane1
   Plane2
@@ -176,6 +284,9 @@ pub(all) enum SectionKind {
   Context
   Decision
   Consequences
+  Evidence
+  Alternatives
+  Related
   Other(String)
 }
 

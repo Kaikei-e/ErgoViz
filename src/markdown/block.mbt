@@ -259,7 +259,10 @@ fn parse_fenced_block(
   let line_num = base_line + start_idx
   let fence_span : @ir.Span = { line: line_num, col: open_pos + 1, }
   let content_span : @ir.Span = { line: line_num + 1, col: 1, }
-  let is_ev = info == "ev-compare" || info == "ev-tree"
+  let is_ev = info == "ev-compare" ||
+    info == "ev-tree" ||
+    info == "ev-flow" ||
+    info == "ev-metrics"
   let body_buf = StringBuilder()
   let mut first_content = true
   let mut closed = false
@@ -298,6 +301,10 @@ fn parse_fenced_block(
     RawBlock::EvCompareRaw(body=code_body, content_span~, fence_span~)
   } else if info == "ev-tree" {
     RawBlock::EvTreeRaw(body=code_body, content_span~, fence_span~)
+  } else if info == "ev-flow" {
+    RawBlock::EvFlowRaw(body=code_body, content_span~, fence_span~)
+  } else if info == "ev-metrics" {
+    RawBlock::EvMetricsRaw(body=code_body, content_span~, fence_span~)
   } else {
     RawBlock::CodeBlock(lang=info, code=code_body, span=fence_span)
   }
@@ -317,14 +324,16 @@ fn strip_up_to_spaces(chars : Array[Char], max_spaces : Int32) -> String {
 }
 
 ///|
-/// Attempts to match an ATX heading (`#{1,6}` followed by space/tab or EOL).
+/// Attempts to match an ATX heading (`#{1,6}` followed by space/tab or EOL)
+/// with up to `max_indent` leading visual indent.
 /// Returns `Some((level, raw_text, content_start_idx, content_end_idx, open_pos))`.
-fn parse_atx_heading(
+fn parse_atx_heading_with_max_indent(
   chars : Array[Char],
+  max_indent : Int32,
 ) -> (Int32, String, Int32, Int32, Int32)? {
   let (indent, pos) = leading_indent(chars)
   let len = chars.length()
-  if indent > 3 || pos >= len || chars[pos] != '#' {
+  if indent > max_indent || pos >= len || chars[pos] != '#' {
     return None
   }
   let mut j = pos
@@ -366,6 +375,14 @@ fn parse_atx_heading(
   }
   let raw_text = chars_slice_to_string(chars, content_s, content_e)
   Some((level, raw_text, content_s, content_e, pos))
+}
+
+///|
+/// Attempts to match a top-level ATX heading (up to 3 spaces).
+fn parse_atx_heading(
+  chars : Array[Char],
+) -> (Int32, String, Int32, Int32, Int32)? {
+  parse_atx_heading_with_max_indent(chars, 3)
 }
 
 ///|
@@ -621,22 +638,46 @@ fn is_delimiter_cell(cell : Array[LocatedChar]) -> Bool {
 }
 
 ///|
-fn try_match_table_header(
+fn is_potential_delimiter_line(chars : Array[Char]) -> Bool {
+  let mut has_pipe = false
+  let mut has_dash = false
+  for ch in chars {
+    if ch == '|' {
+      has_pipe = true
+    } else if ch == '-' {
+      has_dash = true
+    } else if ch != ' ' && ch != '\t' && ch != ':' {
+      return false
+    }
+  }
+  has_pipe && has_dash
+}
+
+///|
+fn try_match_table_header_with_indent(
   lines : Array[Array[Char]],
   idx : Int32,
   base_line : Int32,
+  min_indent : Int32,
+  max_indent : Int32,
 ) -> Array[Array[LocatedChar]]? {
   if idx + 1 >= lines.length() {
     return None
   }
   let header_line = lines[idx]
   let delim_line = lines[idx + 1]
-  if is_blank_line(header_line) || is_blank_line(delim_line) {
+  if is_blank_line(header_line) || !is_potential_delimiter_line(delim_line) {
     return None
   }
   let (h_indent, _) = leading_indent(header_line)
   let (d_indent, _) = leading_indent(delim_line)
-  if h_indent > 3 || d_indent > 3 {
+  if h_indent < min_indent ||
+    h_indent > max_indent ||
+    d_indent < min_indent ||
+    d_indent > max_indent {
+    return None
+  }
+  if parse_atx_heading_with_max_indent(header_line, max_indent) is Some(_) {
     return None
   }
   match split_table_row(header_line, base_line + idx) {
@@ -657,6 +698,88 @@ fn try_match_table_header(
         }
       }
   }
+}
+
+///|
+fn try_match_table_header(
+  lines : Array[Array[Char]],
+  idx : Int32,
+  base_line : Int32,
+) -> Array[Array[LocatedChar]]? {
+  try_match_table_header_with_indent(lines, idx, base_line, 0, 3)
+}
+
+///|
+fn parse_table_block(
+  lines : Array[Array[Char]],
+  start_idx : Int32,
+  base_line : Int32,
+  header_cells : Array[Array[LocatedChar]],
+  min_indent : Int32,
+  max_indent : Int32,
+  state : BlockParseState,
+) -> (RawBlock, Int32) {
+  let total = lines.length()
+  let (_, table_pos) = leading_indent(lines[start_idx])
+  let col_count = header_cells.length()
+  let headers : Array[Array[@ir.Inline]] = []
+  for cell in header_cells {
+    headers.push(
+      parse_inlines_root(cell, state.refs, state.invalid_refs, state.id_width),
+    )
+  }
+  let rows : Array[Array[Array[@ir.Inline]]] = []
+  let table_span : @ir.Span = {
+    line: base_line + start_idx,
+    col: table_pos + 1,
+  }
+  let mut i = start_idx + 2
+  while i < total {
+    let row_chars = lines[i]
+    if is_blank_line(row_chars) {
+      break
+    }
+    let (row_indent, _) = leading_indent(row_chars)
+    if row_indent < min_indent ||
+      parse_fence_open_with_max_indent(row_chars, max_indent) is Some(_) ||
+      parse_atx_heading_with_max_indent(row_chars, max_indent) is Some(_) {
+      break
+    }
+    match parse_bullet_marker(row_chars) {
+      Some((indent, _, _, _)) if indent <= max_indent => break
+      _ => ()
+    }
+    match parse_ordered_marker(row_chars) {
+      Some((indent, _, _, _)) if indent <= max_indent => break
+      _ => ()
+    }
+    match split_table_row(row_chars, base_line + i) {
+      None => break
+      Some(raw_cells) => {
+        let row : Array[Array[@ir.Inline]] = []
+        let mut c = 0
+        while c < col_count {
+          if c < raw_cells.length() {
+            let cell = raw_cells[c]
+            row.push(
+              parse_inlines_root(
+                cell,
+                state.refs,
+                state.invalid_refs,
+                state.id_width,
+              ),
+            )
+          } else {
+            row.push([])
+          }
+          c += 1
+        }
+        rows.push(row)
+        i += 1
+      }
+    }
+  }
+  (RawBlock::Table(headers~, rows~, span=table_span), i)
 }
 
 ///|
@@ -754,6 +877,81 @@ fn parse_list_block(
     }
   }
 
+  fn try_parse_child_block(cand_idx : Int32) -> Int32? {
+    let cand_chars = lines[cand_idx]
+    let max_child_indent = cur_item_content_indent + 3
+    match parse_fence_open_with_max_indent(cand_chars, max_child_indent) {
+      Some((fc, fl, open_ind, open_pos, info)) => {
+        flush_para()
+        cur_inlines_set = true
+        let (blk, next_i) = parse_fenced_block(
+          lines, cand_idx, base_line, fc, fl, open_ind, open_pos, info, max_child_indent,
+          state,
+        )
+        cur_children.push(blk)
+        return Some(next_i)
+      }
+      None => ()
+    }
+    if depth < MAX_LIST_DEPTH {
+      match parse_bullet_marker(cand_chars) {
+        Some((sub_ind, sub_pos, _, _)) => {
+          flush_para()
+          cur_inlines_set = true
+          let (sub_list, next_i) = parse_list_block(
+            lines,
+            cand_idx,
+            base_line,
+            false,
+            sub_ind,
+            sub_pos + 1,
+            depth + 1,
+            state,
+          )
+          cur_children.push(sub_list)
+          return Some(next_i)
+        }
+        None => ()
+      }
+      match parse_ordered_marker(cand_chars) {
+        Some((sub_ind, sub_pos, _, _)) => {
+          flush_para()
+          cur_inlines_set = true
+          let (sub_list, next_i) = parse_list_block(
+            lines,
+            cand_idx,
+            base_line,
+            true,
+            sub_ind,
+            sub_pos + 1,
+            depth + 1,
+            state,
+          )
+          cur_children.push(sub_list)
+          return Some(next_i)
+        }
+        None => ()
+      }
+    }
+    match
+      try_match_table_header_with_indent(
+        lines, cand_idx, base_line, cur_item_content_indent, max_child_indent,
+      ) {
+      Some(header_cells) => {
+        flush_para()
+        cur_inlines_set = true
+        let (table_blk, next_i) = parse_table_block(
+          lines, cand_idx, base_line, header_cells, cur_item_content_indent, max_child_indent,
+          state,
+        )
+        cur_children.push(table_blk)
+        return Some(next_i)
+      }
+      None => ()
+    }
+    None
+  }
+
   let total = lines.length()
   let mut i = start_idx
   while i < total {
@@ -787,59 +985,12 @@ fn parse_list_block(
       }
       if next_indent > cur_base_indent {
         flush_para()
-        let max_fence_indent = cur_item_content_indent + 3
-        match parse_fence_open_with_max_indent(next_chars, max_fence_indent) {
-          Some((fc, fl, open_ind, open_pos, info)) => {
-            cur_inlines_set = true
-            let (blk, next_i) = parse_fenced_block(
-              lines, peek, base_line, fc, fl, open_ind, open_pos, info, max_fence_indent,
-              state,
-            )
-            cur_children.push(blk)
+        match try_parse_child_block(peek) {
+          Some(next_i) => {
             i = next_i
             continue
           }
           None => ()
-        }
-        if depth < MAX_LIST_DEPTH {
-          match parse_bullet_marker(next_chars) {
-            Some((sub_ind, sub_pos, _, _)) => {
-              cur_inlines_set = true
-              let (sub_list, next_i) = parse_list_block(
-                lines,
-                peek,
-                base_line,
-                false,
-                sub_ind,
-                sub_pos + 1,
-                depth + 1,
-                state,
-              )
-              cur_children.push(sub_list)
-              i = next_i
-              continue
-            }
-            None => ()
-          }
-          match parse_ordered_marker(next_chars) {
-            Some((sub_ind, sub_pos, _, _)) => {
-              cur_inlines_set = true
-              let (sub_list, next_i) = parse_list_block(
-                lines,
-                peek,
-                base_line,
-                true,
-                sub_ind,
-                sub_pos + 1,
-                depth + 1,
-                state,
-              )
-              cur_children.push(sub_list)
-              i = next_i
-              continue
-            }
-            None => ()
-          }
         }
         let (trim_s, trim_e) = trim_chars_bounds(next_chars)
         cur_para_span = { line: base_line + peek, col: next_pos + 1, }
@@ -887,62 +1038,12 @@ fn parse_list_block(
     let (indent, first_pos) = leading_indent(chars)
     // Indented content belonging to the current list item.
     if indent > cur_base_indent {
-      let max_fence_indent = cur_item_content_indent + 3
-      match parse_fence_open_with_max_indent(chars, max_fence_indent) {
-        Some((fc, fl, open_ind, open_pos, info)) => {
-          flush_para()
-          cur_inlines_set = true
-          let (blk, next_i) = parse_fenced_block(
-            lines, i, base_line, fc, fl, open_ind, open_pos, info, max_fence_indent,
-            state,
-          )
-          cur_children.push(blk)
+      match try_parse_child_block(i) {
+        Some(next_i) => {
           i = next_i
           continue
         }
         None => ()
-      }
-      if depth < MAX_LIST_DEPTH {
-        match parse_bullet_marker(chars) {
-          Some((sub_ind, sub_pos, _, _)) => {
-            flush_para()
-            cur_inlines_set = true
-            let (sub_list, next_i) = parse_list_block(
-              lines,
-              i,
-              base_line,
-              false,
-              sub_ind,
-              sub_pos + 1,
-              depth + 1,
-              state,
-            )
-            cur_children.push(sub_list)
-            i = next_i
-            continue
-          }
-          None => ()
-        }
-        match parse_ordered_marker(chars) {
-          Some((sub_ind, sub_pos, _, _)) => {
-            flush_para()
-            cur_inlines_set = true
-            let (sub_list, next_i) = parse_list_block(
-              lines,
-              i,
-              base_line,
-              true,
-              sub_ind,
-              sub_pos + 1,
-              depth + 1,
-              state,
-            )
-            cur_children.push(sub_list)
-            i = next_i
-            continue
-          }
-          None => ()
-        }
       }
       let (trim_s, trim_e) = trim_chars_bounds(chars)
       if cur_para_lines.is_empty() {
@@ -994,7 +1095,7 @@ pub fn parse_markdown(
       continue
     }
 
-    // 1. Fenced code block (`ev-compare`, `ev-tree`, or generic CodeBlock).
+    // 1. Fenced code block (`ev-compare`, `ev-tree`, `ev-flow`, `ev-metrics`, or generic CodeBlock).
     match parse_fence_open(chars) {
       Some((fence_char, fence_len, open_indent, open_pos, info)) => {
         let (blk, next_i) = parse_fenced_block(
@@ -1073,64 +1174,11 @@ pub fn parse_markdown(
     // 5. GFM Pipe Table.
     match try_match_table_header(lines, i, base_line) {
       Some(header_cells) => {
-        let (_, table_pos) = leading_indent(chars)
-        let col_count = header_cells.length()
-        let headers : Array[Array[@ir.Inline]] = []
-        for cell in header_cells {
-          headers.push(
-            parse_inlines_root(
-              cell,
-              state.refs,
-              state.invalid_refs,
-              state.id_width,
-            ),
-          )
-        }
-        let rows : Array[Array[Array[@ir.Inline]]] = []
-        let table_span : @ir.Span = { line: line_num, col: table_pos + 1, }
-        i += 2
-        while i < total {
-          let row_chars = lines[i]
-          if is_blank_line(row_chars) ||
-            parse_fence_open(row_chars) is Some(_) ||
-            parse_atx_heading(row_chars) is Some(_) {
-            break
-          }
-          match parse_bullet_marker(row_chars) {
-            Some((indent, _, _, _)) if indent <= 3 => break
-            _ => ()
-          }
-          match parse_ordered_marker(row_chars) {
-            Some((indent, _, _, _)) if indent <= 3 => break
-            _ => ()
-          }
-          match split_table_row(row_chars, base_line + i) {
-            None => break
-            Some(raw_cells) => {
-              let row : Array[Array[@ir.Inline]] = []
-              let mut c = 0
-              while c < col_count {
-                if c < raw_cells.length() {
-                  let cell = raw_cells[c]
-                  row.push(
-                    parse_inlines_root(
-                      cell,
-                      state.refs,
-                      state.invalid_refs,
-                      state.id_width,
-                    ),
-                  )
-                } else {
-                  row.push([])
-                }
-                c += 1
-              }
-              rows.push(row)
-              i += 1
-            }
-          }
-        }
-        blocks.push(RawBlock::Table(headers~, rows~, span=table_span))
+        let (table_blk, next_i) = parse_table_block(
+          lines, i, base_line, header_cells, 0, 3, state,
+        )
+        blocks.push(table_blk)
+        i = next_i
         continue
       }
       None => ()

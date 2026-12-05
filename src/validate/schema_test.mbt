@@ -432,7 +432,7 @@ test "parse_and_validate_with_schema validates 4-digit Japanese ADR with aliases
       assert_eq(doc.sections[0].kind, @ir.SectionKind::Status)
       assert_eq(doc.sections[1].kind, @ir.SectionKind::Other("背景"))
       assert_eq(doc.sections[2].kind, @ir.SectionKind::Decision)
-      assert_eq(doc.sections[3].kind, @ir.SectionKind::Other("根拠"))
+      assert_eq(doc.sections[3].kind, @ir.SectionKind::Evidence)
       assert_eq(doc.sections[4].kind, @ir.SectionKind::Consequences)
       assert_eq(doc.unknown_items, ["大規模コーパスでの性能。"])
       assert_eq(doc.revisit_thresholds.length(), 1)

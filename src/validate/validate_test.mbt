@@ -81,10 +81,14 @@ test "parse_and_validate accepts minimal English Profile A ADR with opaque compo
       assert_eq(doc.sections[3].kind, @ir.SectionKind::Consequences)
       assert_eq(doc.compares, [])
       assert_eq(doc.trees, [])
+      assert_eq(doc.flows, [])
+      assert_eq(doc.metrics, [])
       assert_eq(doc.unknowns, [])
       assert_eq(doc.unknown_items, [])
       assert_eq(doc.revisit_thresholds, [])
+      assert_eq(doc.pros.length(), 1)
       assert_eq(doc.cons_tradeoffs.length(), 1)
+      assert_eq(doc.risks, [])
       assert_eq(doc.adr_refs, [])
       assert_eq(doc.audit, {
         weak_cells: [],
@@ -206,7 +210,7 @@ test "parse_and_validate accepts full Japanese ADR with BOM, CRLF, optional H2s,
       assert_eq(doc.sections[3].kind, @ir.SectionKind::Context)
       assert_eq(doc.sections[4].kind, @ir.SectionKind::Decision)
       assert_eq(doc.sections[5].kind, @ir.SectionKind::Consequences)
-      assert_eq(doc.sections[6].kind, @ir.SectionKind::Other("Related ADRs"))
+      assert_eq(doc.sections[6].kind, @ir.SectionKind::Related)
 
       // Compare block present in BOTH Decision section and doc.compares
       assert_eq(doc.compares.length(), 1)
@@ -260,7 +264,9 @@ test "parse_and_validate accepts full Japanese ADR with BOM, CRLF, optional H2s,
         "大規模文書での parse_yaml 速度", "ブラウザでの [[000005]] 挙動",
       ])
       assert_eq(doc.revisit_thresholds.length(), 1)
+      assert_eq(doc.pros.length(), 1)
       assert_eq(doc.cons_tradeoffs.length(), 1)
+      assert_eq(doc.risks, [])
       assert_eq(doc.adr_refs, ["000001", "000003", "000005"])
       assert_eq(doc.audit.unknown_cell_count, 1)
       assert_eq(doc.audit.has_cons_tradeoffs, true)

@@ -7,6 +7,7 @@ Verifies the compiled Core WASM linear-memory artifact (`wasm_abi.wasm`) against
   - ADR-000006: Single-file Zero-JS HTML5, strict meta CSP SHA-256, XSS defenses
   - ADR-000007: Core WASM UTF-8 envelope ABI and flags bitmask across dual hosts
   - ADR-000008: Optional docdag.yaml schema injection and compile_utf8_with_config ABI
+  - ADR-000009: Zero-JS 5-lens pure-CSS console, structured bold-lead slots, nested list tables, ev-flow, and ev-metrics
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ WASMTIME_RUNNER = REPO_ROOT / "hosts" / "wasmtime" / "runner.wat"
 DOCDAG_CONFIG = REPO_ROOT / "docdag.yaml"
 ADR_DIR = REPO_ROOT / "docs" / "ADR"
 
-REPO_ADR_IDS = [f"{i:06d}" for i in range(1, 9)]
+REPO_ADR_IDS = [f"{i:06d}" for i in range(1, 10)]
 
 FORBIDDEN_ELEMENTS = frozenset(
     {
@@ -91,7 +92,7 @@ def _sha256_hex(data: bytes) -> str:
 
 
 class _SecurityHtmlAuditParser(HTMLParser):
-    """Audits every emitted HTML/SVG element and attribute for ADR-000006 invariants."""
+    """Audits every emitted HTML/SVG element and attribute for ADR-000006 and ADR-000009 invariants."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
@@ -100,6 +101,7 @@ class _SecurityHtmlAuditParser(HTMLParser):
         self.head_closed = False
         self.details_attrs: list[dict[str, str | None]] = []
         self.links: list[dict[str, str | None]] = []
+        self.seen_ids: dict[str, str] = {}
         self.violations: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -108,6 +110,16 @@ class _SecurityHtmlAuditParser(HTMLParser):
         for k, v in attrs:
             kl = k.lower()
             attr_map[kl] = v
+            if kl == "id":
+                if not v:
+                    self.violations.append(f"Empty HTML id attribute on <{tag_l}>")
+                elif v in self.seen_ids:
+                    self.violations.append(
+                        f"Duplicate HTML id attribute {v!r} on <{tag_l}> "
+                        f"(first seen on <{self.seen_ids[v]}>)"
+                    )
+                else:
+                    self.seen_ids[v] = tag_l
             if kl == "style":
                 self.violations.append(f"Forbidden inline style attribute on <{tag_l}>")
             if kl == "xlink:href":
@@ -644,10 +656,12 @@ children:
     assert "ev-weak-badge" in body
     assert "ev-audit-notice" not in body
 
-    # All 3 ev-tree render forms present (and only compact uses inline <svg>).
+    # All 3 ev-tree render forms present; one compact tree renders once in Lens 1 and once in Lens 5 Archive.
     assert "ev-tree-flat" in body
     assert "ev-tree-compact" in body
-    assert body.count('<svg class="ev-tree-svg"') == 1
+    assert body.count('<svg class="ev-tree-svg"') == 2
+    tree_title_ids = re.findall(r'<title id="(ev-tree-title-\d+)">Pipeline</title>', body)
+    assert len(tree_title_ids) == 2 and len(set(tree_title_ids)) == 2
     assert 'role="img"' in body
     assert "ev-tree-large" in body
     assert "ev-tree-ortho" in body
@@ -790,7 +804,8 @@ def test_adversarial_xss_rawtext_and_url_schemes_dual_host(
         strict_raw_no_unsafe_tokens=True,
     )
     body = extract_html_body(html)
-    assert body.count('<span class="ev-blocked-link">') == 7
+    # 7 blocked links render in Lens 4 (Evidence & Context) and 7 in Lens 5 Archive.
+    assert body.count('<span class="ev-blocked-link">') == 14
     assert '<span class="ev-blocked-link">x6</span>' in body
     assert '<span class="ev-blocked-link">x7</span>' in body
     assert "mailto:" not in body
@@ -1870,3 +1885,759 @@ def test_wasmtime_config_len_host_errors_exit_2(
         f"got rc={res.returncode}, stderr={res.stderr.decode('utf-8', errors='replace')!r}"
     )
     assert res.stdout == b""
+
+
+def _wrap_profile_a_decision(decision_body: str, title: str = "ADR-000009 Plane 1 check") -> str:
+    return (
+        "---\n"
+        f"title: {title}\n"
+        "date: 2026-06-15\n"
+        "status: proposed\n"
+        "affected_components: [compiler]\n"
+        "---\n"
+        "## Status\nProposed.\n"
+        "## Context\nContext.\n"
+        f"## Decision\n{decision_body}\n"
+        "## Consequences\nConsequences.\n"
+    )
+
+
+def test_security_audit_parser_rejects_duplicate_ids_and_form() -> None:
+    assert "form" in FORBIDDEN_ELEMENTS
+    dup_parser = _SecurityHtmlAuditParser()
+    dup_parser.feed('<div id="dup-1"></div><span id="dup-1"></span><form></form>')
+    dup_parser.close()
+    assert any("Duplicate HTML id attribute 'dup-1'" in v for v in dup_parser.violations)
+    assert any("Forbidden HTML/SVG element <form>" in v for v in dup_parser.violations)
+
+
+@pytest.mark.parametrize("flags", [0, 1])
+def test_adr9_full_five_lens_console_showcase_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, flags: int
+) -> None:
+    showcase = """---
+title: "Full 5-Lens Review Console Showcase"
+date: 2026-06-15
+status: accepted
+affected_components:
+  - compiler
+  - docs
+tags:
+  - console
+  - wasm
+depends-on:
+  - "000003"
+  - "000006"
+supersedes:
+  - "000002"
+---
+# ADR-000099: Full 5-Lens Review Console Showcase
+
+## Status
+
+Accepted, superseding [[000002]] and building on [[000003]] and [[000006]].
+
+## Context
+
+Benchmark snapshot referencing [[000008]]:
+
+- **Corpus breakdown:** measured across deterministic fixtures.
+  | Stage | Budget | Observed |
+  | --- | --- | --- |
+  | Parse | 200 ms | 120.5 ms |
+  | Render | 500 ms | 250.25 ms |
+- **Environment:** reproducible linear-memory WASM runtimes.
+
+```ev-metrics
+title: End-to-End Compile Latency
+unit: ms
+breakdown:
+  - label: Parse
+    value: 120.5
+    tone: accent
+  - label: Validate
+    value: 85.25
+    tone: ok
+  - label: Render
+    value: 250.25
+    tone: warn
+bars:
+  - label: Median
+    value: 180
+    tone: ok
+  - label: p95 Envelope
+    min: 240
+    max: 456
+    note: Warm cache
+    tone: accent
+threshold:
+  value: 10000
+  label: Upper Bound
+```
+
+## Decision
+
+Adopt the pure-CSS 5-lens review console with integer inline diagrams.
+
+```ev-compare
+options:
+  css: Pure-CSS Lenses
+  js: Client-Side Router
+criteria:
+  - Zero-JS CSP: [high, low]
+  - Offline Parity: [high, mid]
+  - Large Corpus Perf: [?, high]
+verdict: css
+```
+
+```ev-flow
+title: Staged Cutover Pipeline
+lanes:
+  - id: host
+    label: Dual Host
+  - id: core
+    label: WASM Core
+steps:
+  - id: s1
+    label: Draft ADR
+    lane: host
+    kind: start
+    zone: reversible
+  - id: s2
+    label: Parity Check
+    lane: core
+    kind: step
+    zone: reversible
+    note: SHA-256 lock
+  - id: g1
+    label: Release Gate
+    lane: host
+    kind: gate
+    zone: gate
+  - id: s3
+    label: Retire Legacy
+    lane: core
+    kind: end
+    zone: irreversible
+edges:
+  - from: s1
+    to: s2
+    label: compile
+  - from: s2
+    to: g1
+  - from: g1
+    to: s3
+    label: sign-off
+```
+
+```ev-tree
+title: Compiler Layers
+children:
+  - label: Layer 1
+    children:
+      - YAML
+      - Markdown
+  - label: Layer 2
+    note: Pure
+    children:
+      - Layout
+      - Render
+```
+
+## Consequences
+
+### Pros
+
+- Zero JavaScript and strict SHA-256 CSP enforcement.
+
+### Cons / Tradeoffs
+
+- Strict typed block schemas reject free-form YAML anchors.
+
+### Accepted Risks
+
+- Pure-CSS radio switching relies on top-level sibling structure.
+
+### Unknowns
+
+- Long-term print pagination across 50-row matrices.
+
+### Revisit Threshold
+
+- Revisit if compressed WASM artifact exceeds 512 KiB.
+""".encode("utf-8")
+
+    html_bytes = compile_dual_host(
+        toolchain, wasm_binary, showcase, flags=flags, expected_exit=0
+    )
+    html = verify_html_security_contract(html_bytes, expand_all=(flags == 1))
+    assert html.startswith('<!DOCTYPE html><html lang="en">')
+    body = extract_html_body(html)
+
+    if flags == 1:
+        assert '<div class="ev-console ev-console-expanded">' in body
+        assert '<details class="ev-conseq-full" open>' in body
+        assert body.count('<details class="ev-section" open>') == 4
+    else:
+        assert '<div class="ev-console">' in body
+        assert "ev-console-expanded" not in body
+        assert '<details class="ev-conseq-full">' in body
+        assert body.count('<details class="ev-section">') == 4
+
+    # All 5 lenses active (inputs, tabs, and panels), with Lens 1 selected by default.
+    assert 'id="ev-lens-1" name="ev-lens" class="ev-lens-input" checked>' in body
+    for lens_num in range(1, 6):
+        assert f'id="ev-lens-{lens_num}"' in body
+        assert f'id="ev-tab-{lens_num}"' in body
+        assert f'id="ev-panel-{lens_num}"' in body
+
+    # Header telemetry reflects all typed blocks and unique refs (000002, 000003, 000006, 000008 = 4).
+    assert "Unknowns: <strong>2</strong>" in body
+    assert "Refs: <strong>4</strong>" in body
+    assert "Compares: <strong>1</strong>" in body
+    assert "Flows: <strong>1</strong>" in body
+    assert "Metrics: <strong>1</strong>" in body
+
+    # Typed diagrams in semantic lenses + archive (each with unique SVG IDs audited above).
+    assert "ev-compare-table" in body
+    assert body.count('<svg class="ev-tree-svg"') == 2
+    assert body.count('<svg class="ev-flow-svg"') == 2
+    assert "ev-flow-lanes" in body
+    assert "ev-flow-zones" in body
+    assert "ev-flow-zone-reversible" in body
+    assert "ev-flow-zone-gate" in body
+    assert "ev-flow-zone-irreversible" in body
+    assert "ev-flow-box-gate" in body
+    assert body.count('<svg class="ev-metrics-svg ev-metrics-breakdown-svg"') == 2
+    assert body.count('<svg class="ev-metrics-svg ev-metrics-bars-svg"') == 2
+    assert "ev-metric-bar-range" in body
+    assert "ev-metric-threshold-clamped" in body
+    assert "ev-metric-break" in body
+    assert "limit -&gt;" in body
+
+    # Nested GFM pipe table rendered inside a list item.
+    assert re.search(
+        r'<li[^>]*>.*?<table class="ev-md-table">.*?<td>120\.5 ms</td>.*?</table>.*?</li>',
+        body,
+    )
+    assert "| --- |" not in body
+
+    # Auto-generated dependency graph SVG with supersedes > depends-on > ref priority.
+    assert body.count('<svg class="ev-dep-svg"') == 1
+    assert "supersedes (1)" in body
+    assert "depends-on (2)" in body
+    assert "references (1)" in body
+
+    # 4-quadrant tradeoff board and pure-CSS unknowns spotlight toggle.
+    assert 'id="ev-spotlight-unknowns"' in body
+    assert "ev-quad-gains" in body
+    assert "ev-quad-losses" in body
+    assert "ev-quad-risks" in body
+    assert "ev-quad-unknowns" in body
+    assert "ev-revisit-card" in body
+
+
+@pytest.mark.parametrize("flags", [0, 1])
+def test_adr9_jp_4digit_nested_table_bold_lead_slots_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, tmp_path: Path, flags: int
+) -> None:
+    jp_adr = """---
+title: "4桁コーパスでのネスト表と太字リードスロット抽出"
+date: 2026-06-15
+status: accepted
+depends-on:
+  - "0049"
+supersedes:
+  - "0012"
+---
+# ADR-0051: 4桁コーパスでのネスト表と太字リードスロット抽出
+
+## コンテキスト
+
+先行決定 [[0049]] および [[0012]] に加え、補助資料 [[0050]] を参照する。
+
+- **計測一覧：** 箇条書き配下のネスト GFM 表。
+  | 指標 | 実測値 | 判定 |
+  | --- | --- | --- |
+  | 変換速度 | 94 ms | 良好 |
+  | 参照検証 | 4 桁 | 厳格 |
+- **確かめていないこと。** 巨大コーパスでのメモリ上限。
+- **懸念点：** 許可リスト外の太字リードは未確認件数に含めない。
+
+## 決定
+
+厳格な許可リストのみでスロット抽出と 2 列レイアウトを行う。
+
+## 根拠
+
+- **再現性：** 同一入力から Node.js と Wasmtime で完全一致の HTML を出力する。
+- **確かめていないこと。** 巨大コーパスでのメモリ上限。
+
+## 代替案と棄却理由
+
+- **正規表現抽出：** 認識的ドリフトを招くため棄却した。
+- **クライアント JS：** Zero-JS CSP 契約に反するため棄却した。
+
+## 影響とトレードオフ
+
+- **得るもの：** 決定論的な 4 象限トレードオフ可視化。
+- **失うもの：** 許可リスト外の語彙は原文アーカイブのみで閲覧する。
+- **引き受けるリスク：** 新しい日本語見出し語彙の追加には ADR 更新が必要。
+- **確かめていないこと。** 巨大コーパスでのメモリ上限。
+  - 巨大コーパスでのメモリ上限。
+  - 印刷プレビューでの長大表改ページ。
+- **今後の検証ゲート：** 1000 件規模コーパスでの一括変換時間を計測する。
+
+## 関連ADR
+
+- [[0012]]: 旧レイアウト方針
+- [[0049]]: 基礎スキーマ方針
+- [[0050]]: 補助検証記録
+""".encode("utf-8")
+
+    html_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        jp_adr,
+        flags=flags,
+        expected_exit=0,
+        config_bytes=SYNTHETIC_JP_4DIGIT_CONFIG,
+        tmp_path=tmp_path,
+    )
+    html = verify_html_security_contract(html_bytes, expand_all=(flags == 1))
+    assert html.startswith('<!DOCTYPE html><html lang="ja">')
+    body = extract_html_body(html)
+
+    # Nested Japanese GFM pipe table rendered as <table> inside <li>, NOT flattened to <p>.
+    assert re.search(
+        r'<li[^>]*>.*?<table class="ev-md-table">.*?<th>指標</th>.*?<td>94 ms</td>.*?</table>.*?</li>',
+        body,
+    ) or re.search(
+        r'<li[^>]*>.*?<table class="ev-md-table">.*?<th scope="col">指標</th>.*?<td>94 ms</td>.*?</table>.*?</li>',
+        body,
+    )
+    assert "| --- |" not in body
+    assert "| 指標 |" not in body
+
+    # Deduplicated bold-lead unknowns: inline "巨大コーパスでのメモリ上限。" across 3 places + nested duplicate -> 1,
+    # plus nested "印刷プレビューでの長大表改ページ。" -> total 2. Non-allowlisted "懸念点：" MUST NOT be counted.
+    assert "ev-unknowns-active" in body
+    assert '<span class="ev-count-badge">2</span>' in body
+    assert "Unknowns: <strong>2</strong>" in body
+    unknowns_card_match = re.search(
+        r'ev-unknowns-active">(.*?)ev-revisit-card', body, flags=re.DOTALL
+    )
+    assert unknowns_card_match is not None
+    unknowns_card_html = unknowns_card_match.group(1)
+    assert "巨大コーパスでのメモリ上限。" in unknowns_card_html
+    assert "印刷プレビューでの長大表改ページ。" in unknowns_card_html
+    assert "許可リスト外の太字リードは未確認件数に含めない。" not in unknowns_card_html
+
+    # 4-quadrant bold-lead slot routing.
+    gains_match = re.search(r"ev-quad-gains(.*?)ev-quad-losses", body, flags=re.DOTALL)
+    losses_match = re.search(r"ev-quad-losses(.*?)ev-quad-risks", body, flags=re.DOTALL)
+    risks_match = re.search(r"ev-quad-risks(.*?)ev-quad-unknowns", body, flags=re.DOTALL)
+    assert gains_match and "決定論的な 4 象限トレードオフ可視化。" in gains_match.group(1)
+    assert (
+        losses_match
+        and "許可リスト外の語彙は原文アーカイブのみで閲覧する。" in losses_match.group(1)
+    )
+    assert (
+        risks_match
+        and "新しい日本語見出し語彙の追加には ADR 更新が必要。" in risks_match.group(1)
+    )
+    assert "ev-revisit-card" in body
+    assert "ev-quad-gates" in body
+    assert "1000 件規模コーパスでの一括変換時間を計測する。" in body
+
+    # Pure-CSS spotlight toggle and 2-column bold-lead list rendering.
+    assert '<input type="checkbox" id="ev-spotlight-unknowns"' in body
+    assert '<label for="ev-spotlight-unknowns"' in body
+    assert '<ul class="ev-list ev-lead-list">' in body
+    assert "ev-lead-key" in body
+    assert "ev-lead-val" in body
+
+    # Auto-generated dependency graph SVG (0012 supersedes, 0049 depends-on, 0050 ref).
+    assert body.count('<svg class="ev-dep-svg"') == 1
+    assert "[[0012]]" in body
+    assert "[[0049]]" in body
+    assert "[[0050]]" in body
+    assert "supersedes (1)" in body
+    assert "depends-on (1)" in body
+    assert "references (1)" in body
+
+
+def test_adr9_empty_optional_lens_omission_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, tmp_path: Path
+) -> None:
+    minimal_profile_a = (
+        "---\n"
+        "title: Minimal Profile A without alternatives\n"
+        "date: 2026-06-15\n"
+        "status: proposed\n"
+        "affected_components: [compiler]\n"
+        "---\n"
+        "## Status\nProposed.\n"
+        "## Context\nShort context.\n"
+        "## Decision\nDirect decision with no ev-compare.\n"
+        "## Consequences\nMinimal impact.\n"
+    ).encode("utf-8")
+
+    html_bytes = compile_dual_host(
+        toolchain, wasm_binary, minimal_profile_a, flags=0, expected_exit=0
+    )
+    html = verify_html_security_contract(html_bytes, expand_all=False)
+    body = extract_html_body(html)
+
+    assert 'id="ev-lens-1"' in body
+    assert 'id="ev-lens-2"' not in body
+    assert 'id="ev-tab-2"' not in body
+    assert 'id="ev-panel-2"' not in body
+    assert 'id="ev-lens-3"' in body
+    assert 'id="ev-lens-4"' in body
+    assert 'id="ev-lens-5"' in body
+
+    # Custom schema with only Status + Decision omits lenses 2, 3, and 4.
+    two_sec_cfg = (
+        "preset: adr\n"
+        "id_width: 4\n"
+        "sections:\n"
+        "  level: 2\n"
+        "  ordered: true\n"
+        '  required: ["Status", "Decision"]\n'
+    ).encode("utf-8")
+    two_sec_adr = (
+        "---\n"
+        "title: Only overview and archive lenses\n"
+        "date: 2026-06-15\n"
+        "status: accepted\n"
+        "---\n"
+        "## Status\nAccepted.\n"
+        "## Decision\nSingle statement.\n"
+    ).encode("utf-8")
+    two_sec_html = verify_html_security_contract(
+        compile_dual_host(
+            toolchain,
+            wasm_binary,
+            two_sec_adr,
+            flags=0,
+            expected_exit=0,
+            config_bytes=two_sec_cfg,
+            tmp_path=tmp_path,
+        ),
+        expand_all=False,
+    )
+    two_sec_body = extract_html_body(two_sec_html)
+    assert 'id="ev-lens-1"' in two_sec_body
+    assert 'id="ev-lens-2"' not in two_sec_body
+    assert 'id="ev-lens-3"' not in two_sec_body
+    assert 'id="ev-lens-4"' not in two_sec_body
+    assert 'id="ev-lens-5"' in two_sec_body
+
+
+def test_adr9_flow_and_dep_graph_html_fallbacks_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path
+) -> None:
+    # 1. > 12 steps (13 steps) forces HTML stage-grid fallback (.ev-flow-fallback).
+    steps_13 = "\n".join(
+        f"  - id: s{i}\n    label: Step {i}" for i in range(1, 14)
+    )
+    many_steps_doc = _wrap_profile_a_decision(
+        f"```ev-flow\ntitle: Thirteen Step Flow\nsteps:\n{steps_13}\n```",
+        title="Oversized step count flow fallback",
+    ).encode("utf-8")
+    many_steps_html = verify_html_security_contract(
+        compile_dual_host(toolchain, wasm_binary, many_steps_doc, flags=0, expected_exit=0),
+        expand_all=False,
+    )
+    many_steps_body = extract_html_body(many_steps_html)
+    assert '<ol class="ev-flow-fallback">' in many_steps_body
+    assert '<svg class="ev-flow-svg"' not in many_steps_body
+
+    # 2. Label exceeding 40 UAX #11 units forces HTML fallback.
+    long_label_doc = _wrap_profile_a_decision(
+        "```ev-flow\n"
+        "title: Long Label Flow\n"
+        "steps:\n"
+        "  - id: a\n"
+        '    label: "This step label deliberately exceeds forty display width units"\n'
+        "  - id: b\n"
+        "    label: Finish\n"
+        "```",
+        title="Long label flow fallback",
+    ).encode("utf-8")
+    long_label_html = verify_html_security_contract(
+        compile_dual_host(toolchain, wasm_binary, long_label_doc, flags=0, expected_exit=0),
+        expand_all=False,
+    )
+    long_label_body = extract_html_body(long_label_html)
+    assert '<ol class="ev-flow-fallback">' in long_label_body
+    assert '<svg class="ev-flow-svg"' not in long_label_body
+
+    # 3. > 24 unique ADR refs (25 refs) forces HTML dependency ledger fallback (.ev-dep-fallback).
+    refs_25 = " ".join(f"[[{i:06d}]]" for i in range(1, 26))
+    many_refs_doc = (
+        "---\n"
+        "title: Dependency ledger fallback over 24 refs\n"
+        "date: 2026-06-15\n"
+        "status: proposed\n"
+        "affected_components: [compiler]\n"
+        'supersedes: ["000001"]\n'
+        'depends-on: ["000002", "000003"]\n'
+        "---\n"
+        "## Status\nProposed.\n"
+        f"## Context\nReferences: {refs_25}.\n"
+        "## Decision\nRender grouped HTML ledger when unique references exceed 24.\n"
+        "## Consequences\nKeeps SVG legible.\n"
+    ).encode("utf-8")
+    many_refs_html = verify_html_security_contract(
+        compile_dual_host(toolchain, wasm_binary, many_refs_doc, flags=0, expected_exit=0),
+        expand_all=False,
+    )
+    many_refs_body = extract_html_body(many_refs_html)
+    assert '<div class="ev-dep-fallback">' in many_refs_body
+    assert "Related ADR Dependency Ledger (25 references)" in many_refs_body
+    assert '<svg class="ev-dep-svg"' not in many_refs_body
+
+
+def test_adr9_flow_and_metrics_xss_escaping_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path
+) -> None:
+    xss_doc = (
+        "---\n"
+        "title: Typed block XSS safety check\n"
+        "date: 2026-06-15\n"
+        "status: proposed\n"
+        "affected_components: [compiler]\n"
+        "---\n"
+        "## Status\nProposed.\n"
+        "## Context\n"
+        "```ev-metrics\n"
+        'title: "</style><script>m1()</script>"\n'
+        'unit: "ms\\" onclick=\\"m2()"\n'
+        "breakdown:\n"
+        '  - label: "</style><script>m3()</script>"\n'
+        "    value: 50\n"
+        "    tone: accent\n"
+        '  - label: "b\\" onclick=\\"m4()"\n'
+        "    value: 50\n"
+        "    tone: ok\n"
+        "bars:\n"
+        '  - label: "</style><script>m5()</script>"\n'
+        "    value: 100\n"
+        '    note: "n\\" onclick=\\"m6()"\n'
+        "    tone: warn\n"
+        "threshold:\n"
+        "  value: 10000\n"
+        '  label: "</style><script>m7()</script>"\n'
+        "```\n"
+        "## Decision\n"
+        "```ev-flow\n"
+        'title: "</style><script>f1()</script>"\n'
+        "lanes:\n"
+        "  - id: l1\n"
+        '    label: "ln\\" onclick=\\"f2()"\n'
+        "steps:\n"
+        "  - id: s1\n"
+        '    label: "</style><script>f3()</script>"\n'
+        "    lane: l1\n"
+        '    note: "nt\\" onclick=\\"f4()"\n'
+        "    kind: gate\n"
+        "    zone: gate\n"
+        "  - id: s2\n"
+        '    label: "s2\\" onclick=\\"f5()"\n'
+        "    lane: l1\n"
+        "edges:\n"
+        "  - from: s1\n"
+        "    to: s2\n"
+        '    label: "</style><script>f6()</script>"\n'
+        "```\n"
+        "```ev-flow\n"
+        'title: "Fallback </style><script>fb1()</script>"\n'
+        "steps:\n"
+        "  - id: x1\n"
+        '    label: "oversized-fallback-label-for-xss-check </style><script>fb2()</script>"\n'
+        '    note: "fb\\" onclick=\\"fb3()"\n'
+        "  - id: x2\n"
+        "    label: End\n"
+        "edges:\n"
+        "  - from: x1\n"
+        "    to: x2\n"
+        '    label: "e\\" onclick=\\"fb4()"\n'
+        "```\n"
+        "## Consequences\nAll payloads escaped.\n"
+    ).encode("utf-8")
+
+    html_bytes = compile_dual_host(
+        toolchain, wasm_binary, xss_doc, flags=0, expected_exit=0
+    )
+    html = verify_html_security_contract(
+        html_bytes, expand_all=False, strict_raw_no_unsafe_tokens=True
+    )
+    body = extract_html_body(html)
+
+    # Confirm both compact SVG and HTML fallback paths executed for ev-flow alongside ev-metrics SVGs.
+    assert body.count('<svg class="ev-flow-svg"') == 2
+    assert '<ol class="ev-flow-fallback">' in body
+    assert body.count('<svg class="ev-metrics-svg ev-metrics-breakdown-svg"') == 2
+    assert body.count('<svg class="ev-metrics-svg ev-metrics-bars-svg"') == 2
+
+    # Confirm literal escaping of script breakout and quote/attribute injection payloads.
+    for tag_id in ("m1", "m3", "m5", "m7", "f1", "f3", "f6", "fb1", "fb2"):
+        assert f"&lt;/style&gt;&lt;script&gt;{tag_id}()&lt;/script&gt;" in body
+    for handler_id in ("m2", "m4", "m6", "f2", "f4", "f5", "fb3", "fb4"):
+        assert f"&quot; onclick=&quot;{handler_id}()" in body
+        assert f'onclick="{handler_id}()' not in html
+
+
+_FLOW_33_STEPS = "\n".join(
+    f"  - id: s{i}\n    label: Step {i}" for i in range(1, 34)
+)
+
+ADR9_FLOW_METRICS_PLANE1_ERROR_CASES = [
+    (
+        "flow_unknown_step_in_edge_from",
+        _wrap_profile_a_decision(
+            "```ev-flow\ntitle: Bad Edge From\nsteps:\n  - id: a\n    label: A\n"
+            "edges:\n  - from: ghost\n    to: a\n```"
+        ),
+        "E_FLOW_UNKNOWN_STEP",
+    ),
+    (
+        "flow_unknown_step_in_edge_to",
+        _wrap_profile_a_decision(
+            "```ev-flow\ntitle: Bad Edge To\nsteps:\n  - id: a\n    label: A\n"
+            "edges:\n  - from: a\n    to: ghost\n```"
+        ),
+        "E_FLOW_UNKNOWN_STEP",
+    ),
+    (
+        "flow_unknown_lane",
+        _wrap_profile_a_decision(
+            "```ev-flow\ntitle: Bad Lane\nlanes:\n  - id: l1\n    label: Lane 1\n"
+            "steps:\n  - id: a\n    label: A\n    lane: missing\n```"
+        ),
+        "E_FLOW_UNKNOWN_LANE",
+    ),
+    (
+        "flow_duplicate_step",
+        _wrap_profile_a_decision(
+            "```ev-flow\ntitle: Dup Step\nsteps:\n  - id: a\n    label: First\n"
+            "  - id: a\n    label: Second\n```"
+        ),
+        "E_FLOW_DUPLICATE_STEP",
+    ),
+    (
+        "flow_invalid_kind",
+        _wrap_profile_a_decision(
+            "```ev-flow\ntitle: Bad Kind\nsteps:\n  - id: a\n    label: A\n    kind: branch\n```"
+        ),
+        "E_FLOW_INVALID_KIND",
+    ),
+    (
+        "flow_invalid_zone",
+        _wrap_profile_a_decision(
+            "```ev-flow\ntitle: Bad Zone\nsteps:\n  - id: a\n    label: A\n    zone: unsafe\n```"
+        ),
+        "E_FLOW_INVALID_ZONE",
+    ),
+    (
+        "flow_over_32_steps",
+        _wrap_profile_a_decision(
+            f"```ev-flow\ntitle: Too Many Steps\nsteps:\n{_FLOW_33_STEPS}\n```"
+        ),
+        "E_FLOW_TOO_LARGE",
+    ),
+    (
+        "metrics_empty_data",
+        _wrap_profile_a_decision("```ev-metrics\ntitle: Empty Metrics\n```"),
+        "E_METRICS_EMPTY_DATA",
+    ),
+    (
+        "metrics_negative_number",
+        _wrap_profile_a_decision(
+            "```ev-metrics\ntitle: Negative\nbars:\n  - label: X\n    value: -1\n```"
+        ),
+        "E_METRICS_INVALID_NUMBER",
+    ),
+    (
+        "metrics_four_decimal_number",
+        _wrap_profile_a_decision(
+            "```ev-metrics\ntitle: Four Decimals\nbars:\n  - label: X\n    value: 1.2345\n```"
+        ),
+        "E_METRICS_INVALID_NUMBER",
+    ),
+    (
+        "metrics_scientific_number",
+        _wrap_profile_a_decision(
+            "```ev-metrics\ntitle: Scientific\nbars:\n  - label: X\n    value: 1e3\n```"
+        ),
+        "E_METRICS_INVALID_NUMBER",
+    ),
+    (
+        "metrics_range_min_gt_max",
+        _wrap_profile_a_decision(
+            "```ev-metrics\ntitle: Inverted Range\nbars:\n  - label: X\n    min: 50\n    max: 10\n```"
+        ),
+        "E_METRICS_INVALID_RANGE",
+    ),
+    (
+        "metrics_mixed_value_and_min",
+        _wrap_profile_a_decision(
+            "```ev-metrics\ntitle: Mixed Value Min\nbars:\n  - label: X\n    value: 20\n    min: 10\n```"
+        ),
+        "E_METRICS_INVALID_RANGE",
+    ),
+    (
+        "metrics_breakdown_sum_zero",
+        _wrap_profile_a_decision(
+            "```ev-metrics\ntitle: Zero Sum\nbreakdown:\n  - label: A\n    value: 0\n"
+            "  - label: B\n    value: 0.000\n```"
+        ),
+        "E_METRICS_INVALID_BREAKDOWN",
+    ),
+    (
+        "metrics_threshold_without_bars",
+        _wrap_profile_a_decision(
+            "```ev-metrics\ntitle: Orphan Threshold\nbreakdown:\n  - label: A\n    value: 10\n"
+            "threshold:\n  value: 5\n```"
+        ),
+        "E_METRICS_INVALID_THRESHOLD",
+    ),
+    (
+        "flow_yaml_anchor",
+        _wrap_profile_a_decision(
+            "```ev-flow\ntitle: &anc Anchored Flow\nsteps:\n  - id: a\n    label: A\n```"
+        ),
+        "E_YAML_FORBIDDEN_FEATURE",
+    ),
+    (
+        "metrics_yaml_anchor",
+        _wrap_profile_a_decision(
+            "```ev-metrics\ntitle: &anc Anchored Metrics\nbars:\n  - label: A\n    value: 1\n```"
+        ),
+        "E_YAML_FORBIDDEN_FEATURE",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("case_name", "markdown_src", "expected_code"),
+    ADR9_FLOW_METRICS_PLANE1_ERROR_CASES,
+    ids=[case[0] for case in ADR9_FLOW_METRICS_PLANE1_ERROR_CASES],
+)
+def test_adr9_flow_and_metrics_plane1_fail_closed_dual_host(
+    toolchain: dict[str, str],
+    wasm_binary: Path,
+    case_name: str,
+    markdown_src: str,
+    expected_code: str,
+) -> None:
+    del case_name
+    out_bytes = compile_dual_host(
+        toolchain, wasm_binary, markdown_src.encode("utf-8"), flags=0, expected_exit=1
+    )
+    diags = parse_and_verify_diagnostics_json(out_bytes)
+    assert all(d["plane"] == "plane1" for d in diags)
+    codes = {d["code"] for d in diags}
+    assert expected_code in codes, f"Expected {expected_code} in {codes} ({diags})"

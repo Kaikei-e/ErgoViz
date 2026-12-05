@@ -1110,3 +1110,545 @@ test "parse_markdown propagates id_width across headings, lists, tables, and par
     { raw: "[[0049]]", span: { line: 1, col: 12, }, },
   ])
 }
+
+///|
+test "parse_markdown parses ev-flow and ev-metrics fences at top level and inside nested lists" {
+  let md =
+    #|```ev-flow
+    #|title: Migration
+    #|steps:
+    #|  - id: s1
+    #|    label: Prepare [[000001]] [[bad]]
+    #|```
+    #|
+    #|~~~  ev-metrics  
+    #|title: Latency
+    #|unit: ms
+    #|bars:
+    #|  - label: p95
+    #|    value: 12.5
+    #|~~~
+    #|
+    #|1. Stage one
+    #|
+    #|    ```ev-flow
+    #|    title: Nested Flow
+    #|    steps:
+    #|      - id: a
+    #|        label: Start
+    #|    ```
+    #|
+    #|  - Sub bullet
+    #|    ~~~ev-metrics
+    #|    title: Nested Metrics
+    #|    breakdown:
+    #|      - label: Core
+    #|        value: 100
+    #|    ~~~
+  let parsed = @markdown.parse_markdown(md, base_line=10)
+  assert_eq(parsed.unclosed_fence, None)
+  assert_eq(parsed.adr_refs, [])
+  assert_eq(parsed.invalid_adr_refs, [])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::EvFlowRaw(
+      body="title: Migration\nsteps:\n  - id: s1\n    label: Prepare [[000001]] [[bad]]",
+      content_span={ line: 11, col: 1, },
+      fence_span={ line: 10, col: 1, },
+    ),
+    @markdown.RawBlock::EvMetricsRaw(
+      body="title: Latency\nunit: ms\nbars:\n  - label: p95\n    value: 12.5",
+      content_span={ line: 18, col: 1, },
+      fence_span={ line: 17, col: 1, },
+    ),
+    @markdown.RawBlock::OrderedList(
+      items=[
+        {
+          inlines: [@ir.Inline::Text("Stage one")],
+          children: [
+            @markdown.RawBlock::EvFlowRaw(
+              body="    title: Nested Flow\n    steps:\n      - id: a\n        label: Start",
+              content_span={ line: 28, col: 1, },
+              fence_span={ line: 27, col: 5, },
+            ),
+            @markdown.RawBlock::BulletList(
+              items=[
+                {
+                  inlines: [@ir.Inline::Text("Sub bullet")],
+                  children: [
+                    @markdown.RawBlock::EvMetricsRaw(
+                      body="    title: Nested Metrics\n    breakdown:\n      - label: Core\n        value: 100",
+                      content_span={ line: 36, col: 1, },
+                      fence_span={ line: 35, col: 5, },
+                    ),
+                  ],
+                  span: { line: 34, col: 3, },
+                },
+              ],
+              span={ line: 34, col: 3, },
+            ),
+          ],
+          span: { line: 25, col: 1, },
+        },
+      ],
+      span={ line: 25, col: 1, },
+    ),
+  ])
+}
+
+///|
+test "parse_markdown reports unclosed fence spans for top-level ev-flow and nested ev-metrics" {
+  let top_unclosed =
+    #|Intro
+    #|
+    #|```ev-flow
+    #|title: Unclosed
+  let parsed_top = @markdown.parse_markdown(top_unclosed, base_line=1)
+  assert_eq(parsed_top.unclosed_fence, Some({ line: 3, col: 1, }))
+  assert_eq(parsed_top.blocks, [
+    @markdown.RawBlock::Paragraph(inlines=[@ir.Inline::Text("Intro")], span={
+      line: 1,
+      col: 1,
+    }),
+    @markdown.RawBlock::EvFlowRaw(
+      body="title: Unclosed",
+      content_span={ line: 4, col: 1, },
+      fence_span={ line: 3, col: 1, },
+    ),
+  ])
+
+  let nested_unclosed =
+    #|- Item
+    #|  ```ev-metrics
+    #|  title: Unclosed
+  let parsed_nested = @markdown.parse_markdown(nested_unclosed, base_line=5)
+  assert_eq(parsed_nested.unclosed_fence, Some({ line: 6, col: 3, }))
+  assert_eq(parsed_nested.blocks, [
+    @markdown.RawBlock::BulletList(
+      items=[
+        {
+          inlines: [@ir.Inline::Text("Item")],
+          children: [
+            @markdown.RawBlock::EvMetricsRaw(
+              body="  title: Unclosed",
+              content_span={ line: 7, col: 1, },
+              fence_span={ line: 6, col: 3, },
+            ),
+          ],
+          span: { line: 5, col: 1, },
+        },
+      ],
+      span={ line: 5, col: 1, },
+    ),
+  ])
+}
+
+///|
+test "parse_markdown parses nested GFM pipe tables in bullet lists with Japanese cells and id_width=4" {
+  let md =
+    #|- **根拠**: [[0049]] の計測結果。
+    #|  | 対象 | コマンド | 参照 |
+    #|  | :--- | :--- | ---: |
+    #|  | パーサ | `a | b` | [[0012]] |
+    #|  | レンダラ | x \| y | [[999]] |
+    #|
+    #|  補足 [[0050]]。
+    #|- 二件目
+    #|
+    #|  | 項目 | 値 |
+    #|  | --- | --- |
+    #|  | 遅延 | **12 ms** |
+  let parsed = @markdown.parse_markdown(md, base_line=1, id_width=4)
+  assert_eq(parsed.unclosed_fence, None)
+  assert_eq(parsed.adr_refs, ["0012", "0049", "0050"])
+  assert_eq(parsed.invalid_adr_refs, [
+    { raw: "[[999]]", span: { line: 5, col: 21, }, },
+  ])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::BulletList(
+      items=[
+        {
+          inlines: [
+            @ir.Inline::Strong([@ir.Inline::Text("根拠")]),
+            @ir.Inline::Text(": "),
+            @ir.Inline::AdrRef("0049"),
+            @ir.Inline::Text(" の計測結果。"),
+          ],
+          children: [
+            @markdown.RawBlock::Table(
+              headers=[
+                [@ir.Inline::Text("対象")],
+                [@ir.Inline::Text("コマンド")],
+                [@ir.Inline::Text("参照")],
+              ],
+              rows=[
+                [
+                  [@ir.Inline::Text("パーサ")],
+                  [@ir.Inline::Code("a | b")],
+                  [@ir.Inline::AdrRef("0012")],
+                ],
+                [
+                  [@ir.Inline::Text("レンダラ")],
+                  [@ir.Inline::Text("x | y")],
+                  [@ir.Inline::Text("[[999]]")],
+                ],
+              ],
+              span={ line: 2, col: 3, },
+            ),
+            @markdown.RawBlock::Paragraph(
+              inlines=[
+                @ir.Inline::Text("補足 "),
+                @ir.Inline::AdrRef("0050"),
+                @ir.Inline::Text("。"),
+              ],
+              span={ line: 7, col: 3, },
+            ),
+          ],
+          span: { line: 1, col: 1, },
+        },
+        {
+          inlines: [@ir.Inline::Text("二件目")],
+          children: [
+            @markdown.RawBlock::Table(
+              headers=[[@ir.Inline::Text("項目")], [@ir.Inline::Text("値")]],
+              rows=[
+                [
+                  [@ir.Inline::Text("遅延")],
+                  [@ir.Inline::Strong([@ir.Inline::Text("12 ms")])],
+                ],
+              ],
+              span={ line: 10, col: 3, },
+            ),
+          ],
+          span: { line: 8, col: 1, },
+        },
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+}
+
+///|
+test "parse_markdown parses nested tables in ordered lists, star/plus bullets, and deep sub-lists" {
+  let md =
+    #|1. Ordered item
+    #|   | H [[12]] | Val |
+    #|   | --- | --- |
+    #|   | ok | [[000001]] |
+    #|   See `x | y` after table
+    #|
+    #|2. Deep item
+    #|   * Star level 2
+    #|     + Plus level 3
+    #|       | K | V |
+    #|       | --- | --- |
+    #|       | a | [[000002]] |
+    #|     Back in level 2
+  let parsed = @markdown.parse_markdown(md, base_line=1)
+  assert_eq(parsed.adr_refs, ["000001", "000002"])
+  assert_eq(parsed.invalid_adr_refs, [
+    { raw: "[[12]]", span: { line: 2, col: 8, }, },
+  ])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::OrderedList(
+      items=[
+        {
+          inlines: [@ir.Inline::Text("Ordered item")],
+          children: [
+            @markdown.RawBlock::Table(
+              headers=[
+                [@ir.Inline::Text("H [[12]]")],
+                [@ir.Inline::Text("Val")],
+              ],
+              rows=[[[@ir.Inline::Text("ok")], [@ir.Inline::AdrRef("000001")]]],
+              span={ line: 2, col: 4, },
+            ),
+            @markdown.RawBlock::Paragraph(
+              inlines=[
+                @ir.Inline::Text("See "),
+                @ir.Inline::Code("x | y"),
+                @ir.Inline::Text(" after table"),
+              ],
+              span={ line: 5, col: 4, },
+            ),
+          ],
+          span: { line: 1, col: 1, },
+        },
+        {
+          inlines: [@ir.Inline::Text("Deep item")],
+          children: [
+            @markdown.RawBlock::BulletList(
+              items=[
+                {
+                  inlines: [@ir.Inline::Text("Star level 2")],
+                  children: [
+                    @markdown.RawBlock::BulletList(
+                      items=[
+                        {
+                          inlines: [@ir.Inline::Text("Plus level 3")],
+                          children: [
+                            @markdown.RawBlock::Table(
+                              headers=[
+                                [@ir.Inline::Text("K")],
+                                [@ir.Inline::Text("V")],
+                              ],
+                              rows=[
+                                [
+                                  [@ir.Inline::Text("a")],
+                                  [@ir.Inline::AdrRef("000002")],
+                                ],
+                              ],
+                              span={ line: 10, col: 8, },
+                            ),
+                          ],
+                          span: { line: 9, col: 6, },
+                        },
+                      ],
+                      span={ line: 9, col: 6, },
+                    ),
+                    @markdown.RawBlock::Paragraph(
+                      inlines=[@ir.Inline::Text("Back in level 2")],
+                      span={ line: 13, col: 6, },
+                    ),
+                  ],
+                  span: { line: 8, col: 4, },
+                },
+              ],
+              span={ line: 8, col: 4, },
+            ),
+          ],
+          span: { line: 7, col: 1, },
+        },
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+}
+
+///|
+test "parse_markdown enforces nested table indent minimum and termination boundaries" {
+  // Under-indented table candidate inside ordered list (2 < content_indent 3) stays paragraph.
+  let under_indented =
+    #|1. Ordered
+    #|  | A | B |
+    #|  | --- | --- |
+  let parsed_under = @markdown.parse_markdown(under_indented)
+  assert_eq(parsed_under.blocks, [
+    @markdown.RawBlock::OrderedList(
+      items=[
+        {
+          inlines: [@ir.Inline::Text("Ordered | A | B | | --- | --- |")],
+          children: [],
+          span: { line: 1, col: 1, },
+        },
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+
+  // Dedent below content_indent terminates the table immediately.
+  let dedented =
+    #|1. Ordered
+    #|   | A | B |
+    #|   | --- | --- |
+    #|   | 1 | 2 |
+    #|  | dedented | row |
+  let parsed_dedent = @markdown.parse_markdown(dedented)
+  assert_eq(parsed_dedent.blocks, [
+    @markdown.RawBlock::OrderedList(
+      items=[
+        {
+          inlines: [@ir.Inline::Text("Ordered")],
+          children: [
+            @markdown.RawBlock::Table(
+              headers=[[@ir.Inline::Text("A")], [@ir.Inline::Text("B")]],
+              rows=[[[@ir.Inline::Text("1")], [@ir.Inline::Text("2")]]],
+              span={ line: 2, col: 4, },
+            ),
+            @markdown.RawBlock::Paragraph(
+              inlines=[@ir.Inline::Text("| dedented | row |")],
+              span={ line: 5, col: 3, },
+            ),
+          ],
+          span: { line: 1, col: 1, },
+        },
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+
+  // Fence, sub-list, heading, and header-only nested tables stop cleanly.
+  let boundaries =
+    #|- Item
+    #|  | A | B |
+    #|  | --- | --- |
+    #|  | 1 | 2 |
+    #|  ```ev-flow
+    #|  title: After
+    #|  ```
+    #|- With heading and sub-list
+    #|  | H |
+    #|  | --- |
+    #|  - Sub | pipe
+    #|  | X | Y |
+    #|  | --- | --- |
+    #|  ### Heading | pipe
+    #|## Top | heading
+  let parsed_bounds = @markdown.parse_markdown(boundaries)
+  assert_eq(parsed_bounds.blocks, [
+    @markdown.RawBlock::BulletList(
+      items=[
+        {
+          inlines: [@ir.Inline::Text("Item")],
+          children: [
+            @markdown.RawBlock::Table(
+              headers=[[@ir.Inline::Text("A")], [@ir.Inline::Text("B")]],
+              rows=[[[@ir.Inline::Text("1")], [@ir.Inline::Text("2")]]],
+              span={ line: 2, col: 3, },
+            ),
+            @markdown.RawBlock::EvFlowRaw(
+              body="  title: After",
+              content_span={ line: 6, col: 1, },
+              fence_span={ line: 5, col: 3, },
+            ),
+          ],
+          span: { line: 1, col: 1, },
+        },
+        {
+          inlines: [@ir.Inline::Text("With heading and sub-list")],
+          children: [
+            @markdown.RawBlock::Table(
+              headers=[[@ir.Inline::Text("H")]],
+              rows=[],
+              span={ line: 9, col: 3, },
+            ),
+            @markdown.RawBlock::BulletList(
+              items=[
+                {
+                  inlines: [@ir.Inline::Text("Sub | pipe")],
+                  children: [],
+                  span: { line: 11, col: 3, },
+                },
+              ],
+              span={ line: 11, col: 3, },
+            ),
+            @markdown.RawBlock::Table(
+              headers=[[@ir.Inline::Text("X")], [@ir.Inline::Text("Y")]],
+              rows=[],
+              span={ line: 12, col: 3, },
+            ),
+            @markdown.RawBlock::Paragraph(
+              inlines=[@ir.Inline::Text("### Heading | pipe")],
+              span={ line: 14, col: 3, },
+            ),
+          ],
+          span: { line: 8, col: 1, },
+        },
+      ],
+      span={ line: 1, col: 1, },
+    ),
+    @markdown.RawBlock::Heading(
+      level=2,
+      text=[@ir.Inline::Text("Top | heading")],
+      raw_text="Top | heading",
+      span={ line: 15, col: 1, },
+    ),
+  ])
+  // Indented ATX heading line containing '|' before a delimiter line is not a table.
+  let heading_before_delim =
+    #|- Item
+    #|  ### A | B
+    #|  | --- | --- |
+  let parsed_hd = @markdown.parse_markdown(heading_before_delim)
+  assert_eq(parsed_hd.blocks, [
+    @markdown.RawBlock::BulletList(
+      items=[
+        {
+          inlines: [@ir.Inline::Text("Item ### A | B | --- | --- |")],
+          children: [],
+          span: { line: 1, col: 1, },
+        },
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+
+  // Extra indent within content_indent + 3 and unpiped outer edges both parse as nested tables.
+  let extra_and_unpiped =
+    #|- Lead line 1
+    #|  lead line 2
+    #|    Col A | Col B
+    #|    --- | :---:
+    #|    v1 | v2
+  let parsed_extra = @markdown.parse_markdown(extra_and_unpiped)
+  assert_eq(parsed_extra.blocks, [
+    @markdown.RawBlock::BulletList(
+      items=[
+        {
+          inlines: [@ir.Inline::Text("Lead line 1 lead line 2")],
+          children: [
+            @markdown.RawBlock::Table(
+              headers=[[@ir.Inline::Text("Col A")], [@ir.Inline::Text("Col B")]],
+              rows=[[[@ir.Inline::Text("v1")], [@ir.Inline::Text("v2")]]],
+              span={ line: 3, col: 5, },
+            ),
+          ],
+          span: { line: 1, col: 1, },
+        },
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+}
+
+///|
+test "parse_markdown handles adversarial backtick and pipe floods inside nested list tables in linear time" {
+  // 1. Unmatched triple backtick followed by 5,000 piped inline code spans keeps column boundary exact.
+  let code_pipe_buf = StringBuilder(capacity=32000)
+  code_pipe_buf.write_string(
+    "- Hostile item\n  | H1 | H2 |\n  | --- | --- |\n  | ```x ",
+  )
+  for _ in 0..<5000 {
+    code_pipe_buf.write_string("`a|b`")
+  }
+  code_pipe_buf.write_string(" | tail |\n")
+  let parsed1 = @markdown.parse_markdown(code_pipe_buf.to_string())
+  assert_eq(parsed1.unclosed_fence, None)
+  assert_eq(parsed1.blocks.length(), 1)
+  match parsed1.blocks[0] {
+    @markdown.RawBlock::BulletList(items~, ..) => {
+      assert_eq(items.length(), 1)
+      assert_eq(items[0].children.length(), 1)
+      match items[0].children[0] {
+        @markdown.RawBlock::Table(headers~, rows~, ..) => {
+          assert_eq(headers.length(), 2)
+          assert_eq(rows.length(), 1)
+          assert_eq(rows[0][1], [@ir.Inline::Text("tail")])
+        }
+        _ => fail("expected nested Table")
+      }
+    }
+    _ => fail("expected BulletList")
+  }
+
+  // 2. Odd-count unmatched backtick and pipe flood inside nested list table stays linear.
+  let flood_buf = StringBuilder(capacity=36000)
+  flood_buf.write_string("- Flood item\n  | H1 | H2 |\n  | --- | --- |\n  | ")
+  for _ in 0..<10000 {
+    flood_buf.write_string("`a|")
+  }
+  flood_buf.write_string("` |\n  ")
+  for _ in 0..<5000 {
+    flood_buf.write_string("``b ")
+  }
+  flood_buf.write_string("\n  normal tail\n")
+  let parsed2 = @markdown.parse_markdown(flood_buf.to_string())
+  assert_eq(parsed2.unclosed_fence, None)
+  assert_eq(parsed2.blocks.length(), 1)
+  match parsed2.blocks[0] {
+    @markdown.RawBlock::BulletList(items~, ..) => {
+      assert_eq(items.length(), 1)
+      assert_eq(items[0].children.length(), 2)
+    }
+    _ => fail("expected BulletList")
+  }
+}

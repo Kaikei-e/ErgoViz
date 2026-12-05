@@ -10,11 +10,29 @@ pub fn char_display_width(Char) -> Int32
 
 pub fn default_compact_limits() -> CompactLimits
 
+pub fn default_flow_limits() -> FlowCompactLimits
+
 pub fn estimate_text_units(String) -> Int32
+
+pub fn format_percent_tenths(Int32) -> String
+
+pub fn is_compact_dep_graph(Array[DepNodeInput], max_nodes? : Int32) -> Bool
+
+pub fn is_compact_flow(FlowLayoutInput, limits? : FlowCompactLimits) -> Bool
 
 pub fn is_compact_tree(LayoutInputNode, limits? : CompactLimits) -> Bool
 
+pub fn layout_breakdown_bar(Array[BreakdownInput], total_width? : Int32) -> BreakdownLayout
+
+pub fn layout_compact_flow(FlowLayoutInput) -> FlowLayout
+
 pub fn layout_compact_tree(LayoutInputNode) -> TreeLayout
+
+pub fn layout_dep_graph(Array[DepNodeInput], String, String) -> DepGraphLayout
+
+pub fn layout_metric_bars(Array[MetricBarInput], unit? : String, threshold? : MetricThresholdInput) -> MetricBarsLayout
+
+pub fn scale_milli_to_px(Int64, Int64, Int32) -> Int32
 
 pub fn tree_max_depth(LayoutInputNode) -> Int32
 
@@ -36,6 +54,38 @@ pub(all) struct BoxRect {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct BreakdownInput {
+  label : String
+  value_milli : Int64
+  raw_value : String
+  tone : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BreakdownLayout {
+  width : Int32
+  height : Int32
+  bar_x : Int32
+  bar_y : Int32
+  bar_width : Int32
+  bar_height : Int32
+  total_milli : Int64
+  segments : Array[BreakdownSegment]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BreakdownSegment {
+  label : String
+  raw_value : String
+  tone : String
+  percent_tenths : Int32
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct CompactLimits {
   max_nodes : Int32
   max_depth : Int32
@@ -52,10 +102,197 @@ pub(all) struct ConnectorSegment {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct DepGraphEdge {
+  from_id : String
+  role : String
+  segments : Array[ConnectorSegment]
+  arrow_tip_x : Int32
+  arrow_tip_y : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DepGraphLayout {
+  width : Int32
+  height : Int32
+  nodes : Array[DepGraphNode]
+  edges : Array[DepGraphEdge]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DepGraphNode {
+  id : String
+  label : String
+  role : String
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+  is_current : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DepNodeInput {
+  id : String
+  role : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowCompactLimits {
+  max_steps : Int32
+  max_lanes : Int32
+  max_label_units : Int32
+  max_note_units : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowEdgeInput {
+  from : String
+  to : String
+  label : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowEdgePath {
+  from : String
+  to : String
+  label : String?
+  segments : Array[ConnectorSegment]
+  arrow_tip_x : Int32
+  arrow_tip_y : Int32
+  arrow_dir : String
+  label_x : Int32
+  label_y : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowLaneInput {
+  id : String
+  label : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowLaneTrack {
+  id : String
+  label : String
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowLayout {
+  width : Int32
+  height : Int32
+  zones : Array[FlowZoneBand]
+  lanes : Array[FlowLaneTrack]
+  boxes : Array[FlowStepBox]
+  edges : Array[FlowEdgePath]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowLayoutInput {
+  title : String
+  lanes : Array[FlowLaneInput]
+  steps : Array[FlowStepInput]
+  edges : Array[FlowEdgeInput]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowStepBox {
+  id : String
+  label : String
+  note : String?
+  kind : String
+  zone : String
+  col : Int32
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowStepInput {
+  id : String
+  label : String
+  lane : String?
+  note : String?
+  kind : String
+  zone : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FlowZoneBand {
+  zone : String
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct LayoutInputNode {
   label : String
   note : String?
   children : Array[LayoutInputNode]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MetricBarInput {
+  label : String
+  min_milli : Int64
+  max_milli : Int64
+  is_range : Bool
+  raw_display : String
+  note : String?
+  tone : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MetricBarRow {
+  label : String
+  raw_display : String
+  note : String?
+  tone : String
+  is_range : Bool
+  row_y : Int32
+  bar_x : Int32
+  bar_y : Int32
+  bar_width : Int32
+  bar_height : Int32
+  value_label_x : Int32
+  value_label_y : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MetricBarsLayout {
+  width : Int32
+  height : Int32
+  plot_x : Int32
+  plot_y : Int32
+  plot_width : Int32
+  plot_height : Int32
+  scale_max_milli : Int64
+  unit : String?
+  rows : Array[MetricBarRow]
+  threshold : MetricThresholdGuide?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MetricThresholdGuide {
+  x : Int32
+  y1 : Int32
+  y2 : Int32
+  label : String
+  clamped : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MetricThresholdInput {
+  value_milli : Int64
+  raw_value : String
+  label : String?
 }
 
 #derive(Eq, @debug.Debug)

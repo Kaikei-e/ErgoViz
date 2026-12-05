@@ -1,8 +1,37 @@
 ///|
 /// Typed inline SVG emitters. Only `<svg>`, `<title>`, `<desc>`, `<g>`,
-/// `<line>`, `<rect>`, and `<text>` can be emitted, making `<script>`,
-/// `<foreignObject>`, `<use>`, `xlink:href`, SMIL elements, `on*` handlers,
-/// and inline `style="..."` structurally impossible.
+/// `<line>`, `<rect>`, `<polygon>`, and `<text>` can be emitted, making
+/// `<script>`, `<foreignObject>`, `<use>`, `xlink:href`, SMIL elements,
+/// `on*` handlers, `url(#...)` markers, and inline `style="..."`
+/// structurally impossible.
+fn write_svg_open(
+  buf : StringBuilder,
+  cls : String,
+  title_id : String,
+  desc_id : String,
+  width : Int32,
+  height : Int32,
+) -> Unit {
+  let w_str = width.to_string()
+  let h_str = height.to_string()
+  buf.write_string("<svg class=\"")
+  buf.write_string(cls)
+  buf.write_string("\" role=\"img\" aria-labelledby=\"")
+  buf.write_string(title_id)
+  buf.write_char(' ')
+  buf.write_string(desc_id)
+  buf.write_string("\" width=\"")
+  buf.write_string(w_str)
+  buf.write_string("\" height=\"")
+  buf.write_string(h_str)
+  buf.write_string("\" viewBox=\"0 0 ")
+  buf.write_string(w_str)
+  buf.write_char(' ')
+  buf.write_string(h_str)
+  buf.write_string("\">")
+}
+
+///|
 fn write_svg_rect(
   buf : StringBuilder,
   cls : String,
@@ -50,6 +79,37 @@ fn write_svg_line(
   buf.write_string("\" y2=\"")
   buf.write_string(y2.to_string())
   buf.write_string("\"></line>")
+}
+
+///|
+fn write_svg_arrow_polygon(
+  buf : StringBuilder,
+  cls : String,
+  tip_x : Int32,
+  tip_y : Int32,
+  dir : String,
+) -> Unit {
+  let (x2, y2, x3, y3) = match dir {
+    "left" => (tip_x + 8, tip_y - 4, tip_x + 8, tip_y + 4)
+    "down" => (tip_x - 4, tip_y - 8, tip_x + 4, tip_y - 8)
+    "up" => (tip_x - 4, tip_y + 8, tip_x + 4, tip_y + 8)
+    _ => (tip_x - 8, tip_y - 4, tip_x - 8, tip_y + 4)
+  }
+  buf.write_string("<polygon class=\"")
+  buf.write_string(cls)
+  buf.write_string("\" points=\"")
+  buf.write_string(tip_x.to_string())
+  buf.write_char(',')
+  buf.write_string(tip_y.to_string())
+  buf.write_char(' ')
+  buf.write_string(x2.to_string())
+  buf.write_char(',')
+  buf.write_string(y2.to_string())
+  buf.write_char(' ')
+  buf.write_string(x3.to_string())
+  buf.write_char(',')
+  buf.write_string(y3.to_string())
+  buf.write_string("\"></polygon>")
 }
 
 ///|
@@ -114,30 +174,16 @@ fn render_compact_tree_svg(
   buf : StringBuilder,
   title : String,
   layout_root : @layout.LayoutInputNode,
-  tree_id : Int32,
+  svg_id : Int32,
 ) -> Unit {
   let laid = @layout.layout_compact_tree(layout_root)
   let node_count = @layout.tree_node_count(layout_root)
   let depth = @layout.tree_max_depth(layout_root)
-  let id_str = tree_id.to_string()
+  let id_str = svg_id.to_string()
   let title_id = "ev-tree-title-" + id_str
   let desc_id = "ev-tree-desc-" + id_str
-  let w_str = laid.width.to_string()
-  let h_str = laid.height.to_string()
 
-  buf.write_string("<svg class=\"ev-tree-svg\" role=\"img\" aria-labelledby=\"")
-  buf.write_string(title_id)
-  buf.write_char(' ')
-  buf.write_string(desc_id)
-  buf.write_string("\" width=\"")
-  buf.write_string(w_str)
-  buf.write_string("\" height=\"")
-  buf.write_string(h_str)
-  buf.write_string("\" viewBox=\"0 0 ")
-  buf.write_string(w_str)
-  buf.write_char(' ')
-  buf.write_string(h_str)
-  buf.write_string("\">")
+  write_svg_open(buf, "ev-tree-svg", title_id, desc_id, laid.width, laid.height)
 
   buf.write_string("<title id=\"")
   buf.write_string(title_id)
