@@ -13,7 +13,7 @@
 
 <p align="center"><img src="docs/images/readme/hero.webp" alt="ErgoViz Overview and Flow on desktop alongside Tradeoffs and Unknowns spotlight on mobile" width="100%" /></p>
 
-<p align="center"><a href="#what-ergoviz-does">What ErgoViz does</a> · <a href="#screens">Screens</a> · <a href="#quick-start">Quick start</a> · <a href="#input-format">Input format</a> · <a href="#output--wasm-abi">Output &amp; WASM ABI</a> · <a href="#repository-map">Repository map</a> · <a href="#development">Development</a> · <a href="#adrs">ADRs</a></p>
+<p align="center"><a href="#what-ergoviz-does">What ErgoViz does</a> · <a href="#screens">Screens</a> · <a href="#quick-start">Quick start</a> · <a href="#input-format">Input format</a> · <a href="#output--wasm-abi">Output &amp; WASM ABI</a> · <a href="#repository-map">Repository map</a> · <a href="#development">Development</a> · <a href="#adrs">ADRs</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="RELEASING.md">Releasing</a></p>
 
 ## What ErgoViz does
 
@@ -43,12 +43,13 @@ Every screenshot below is real Zero-JS HTML compiled by `wasm_abi.wasm` from the
 
 ### Build and Node.js CLI
 
-Requires the [MoonBit toolchain](https://www.moonbitlang.com/download/) (`moon`). `hosts/js/cli.mjs` reads UTF-8 Markdown from `stdin`, writes UTF-8 HTML5 (`exit 0`) or JSON diagnostics (`exit 1`) to `stdout`, and accepts `--wasm`, `--config`, `--expand-all`, and `--flags <int>`:
+Requires the [MoonBit toolchain](https://www.moonbitlang.com/download/) (`moon`). `hosts/js/cli.mjs` reads UTF-8 Markdown from `stdin`, writes UTF-8 HTML5 (`exit 0`) or JSON diagnostics (`exit 1`) to `stdout`, and accepts `--wasm`, `--config`, `--expand-all`, `--flags <int>`, and `--version` (reads the package version from root `moon.mod`):
 
 ```bash
 moon build --target wasm --release
 WASM=_build/wasm/release/build/wasm_abi/wasm_abi.wasm
 
+node hosts/js/cli.mjs --version
 node hosts/js/cli.mjs --wasm "$WASM" < docs/ADR/000003.md > adr-000003.html
 node hosts/js/cli.mjs --wasm "$WASM" --expand-all < docs/ADR/000003.md > adr-print.html
 node hosts/js/cli.mjs --wasm "$WASM" --config path/to/docdag.yaml < path/to/0001.md > adr.html
@@ -238,7 +239,9 @@ hosts/
 scripts/               # Stdlib Python agent harness (harness/) and lint runner (lint/run.sh)
 tests/                 # Pytest suites for harness checks and Node.js/Wasmtime parity & security
 fixtures/              # Synthetic sample ADR fixtures (including readme-sample-adr.md)
-docs/ADR/              # Architecture Decision Records (000001-000009, queried via docdag)
+docs/ADR/              # Architecture Decision Records (000001-000010, queried via docdag)
+CHANGELOG.md           # Keep a Changelog history (version sections must match moon.mod)
+RELEASING.md           # Tag-push and workflow_dispatch release paths
 ```
 
 ## Development
@@ -255,6 +258,8 @@ docdag validate --immutable-since origin/main
 docdag lint --strict
 ```
 
+Package version lives only in `moon.mod`. See [RELEASING.md](RELEASING.md) for cutting a GitHub Release and [CHANGELOG.md](CHANGELOG.md) for released notes.
+
 ## ADRs
 
 | ADR | Summary | Status | Affected Components |
@@ -268,6 +273,7 @@ docdag lint --strict
 | [000007](docs/ADR/000007.md) | Core WASM UTF-8 envelope format and `flags` bitmask contract | `accepted` | `compiler`, `tooling` |
 | [000008](docs/ADR/000008.md) | Multi-repository ADR support via `docdag.yaml` schema injection and WASM ABI extension | `accepted` | `compiler`, `tooling` |
 | [000009](docs/ADR/000009.md) | Zero-JS 5-lens console UI, allowlisted slot extraction, nested list tables, and `ev-flow` / `ev-metrics` blocks | `accepted` | `compiler`, `docs` |
+| [000010](docs/ADR/000010.md) | v0.1.0 release versioning SoT, CHANGELOG, and tag / workflow_dispatch release CI | `accepted` | `ci`, `tooling`, `docs`, `harness` |
 
 ## Limitations
 

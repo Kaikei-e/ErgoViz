@@ -4,6 +4,7 @@
  *
  * Usage:
  *   node hosts/js/cli.mjs --wasm <path> [--config <path>] [--expand-all] [--flags <int>]
+ *   node hosts/js/cli.mjs --version
  *
  * Reads raw bytes from stdin, invokes compileRawBytesWithInstance (or
  * compileRawBytesWithConfig when --config is provided), writes exact output
@@ -11,10 +12,14 @@
  *   0 - Compilation succeeded (UTF-8 HTML5 on stdout)
  *   1 - Compilation or ABI validation error (UTF-8 JSON diagnostics on stdout)
  *   2 - CLI usage or host runtime error (message on stderr)
+ *
+ * --version reads the single source of truth from root moon.mod (ADR-000010).
  */
 
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
 import {
   FLAG_EXPAND_ALL,
@@ -24,11 +29,28 @@ import {
 } from "./ergoviz-wasm.mjs";
 
 const USAGE =
-  "Usage: node hosts/js/cli.mjs --wasm <path> [--config <path>] [--expand-all] [--flags <int>]\n";
+  "Usage: node hosts/js/cli.mjs --wasm <path> [--config <path>] [--expand-all] [--flags <int>]\n" +
+  "       node hosts/js/cli.mjs --version\n";
 
 const MIN_I32 = -0x80000000;
 const MAX_U32 = 0xffffffff;
 const DECIMAL_INT_RE = /^[+-]?\d+$/;
+const MOON_MOD_VERSION_RE = /^version\s*=\s*"([^"]+)"\s*$/m;
+
+function readPackageVersion() {
+  const moonModPath = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "..",
+    "moon.mod",
+  );
+  const text = readFileSync(moonModPath, "utf8");
+  const match = text.match(MOON_MOD_VERSION_RE);
+  if (!match) {
+    throw new Error(`no version field found in ${moonModPath}`);
+  }
+  return match[1];
+}
 
 function parseFlagsInt(raw) {
   if (!DECIMAL_INT_RE.test(raw)) {
@@ -49,11 +71,14 @@ function parseArgs(argv) {
   let expandAll = false;
   let flags = null;
   let showHelp = false;
+  let showVersion = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "-h" || arg === "--help") {
       showHelp = true;
+    } else if (arg === "-V" || arg === "--version") {
+      showVersion = true;
     } else if (arg === "--wasm") {
       if (i + 1 >= argv.length) {
         throw new Error("Missing value for --wasm");
@@ -89,7 +114,23 @@ function parseArgs(argv) {
   }
 
   if (showHelp) {
-    return { showHelp: true, wasmPath: null, configPath: null, flagBits: 0 };
+    return {
+      showHelp: true,
+      showVersion: false,
+      wasmPath: null,
+      configPath: null,
+      flagBits: 0,
+    };
+  }
+
+  if (showVersion) {
+    return {
+      showHelp: false,
+      showVersion: true,
+      wasmPath: null,
+      configPath: null,
+      flagBits: 0,
+    };
   }
 
   if (!wasmPath) {
@@ -101,7 +142,13 @@ function parseArgs(argv) {
     flagBits = (flagBits | FLAG_EXPAND_ALL) | 0;
   }
 
-  return { showHelp: false, wasmPath, configPath, flagBits };
+  return {
+    showHelp: false,
+    showVersion: false,
+    wasmPath,
+    configPath,
+    flagBits,
+  };
 }
 
 async function readAllStdin() {
@@ -140,6 +187,18 @@ async function main() {
   if (parsed.showHelp) {
     process.stdout.write(USAGE);
     process.exitCode = 0;
+    return;
+  }
+
+  if (parsed.showVersion) {
+    try {
+      process.stdout.write(`ergoviz ${readPackageVersion()}\n`);
+      process.exitCode = 0;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`Error: ${message}\n`);
+      process.exitCode = 2;
+    }
     return;
   }
 

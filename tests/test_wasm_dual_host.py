@@ -34,7 +34,7 @@ WASMTIME_RUNNER = REPO_ROOT / "hosts" / "wasmtime" / "runner.wat"
 DOCDAG_CONFIG = REPO_ROOT / "docdag.yaml"
 ADR_DIR = REPO_ROOT / "docs" / "ADR"
 
-REPO_ADR_IDS = [f"{i:06d}" for i in range(1, 10)]
+REPO_ADR_IDS = [f"{i:06d}" for i in range(1, 11)]
 
 FORBIDDEN_ELEMENTS = frozenset(
     {
