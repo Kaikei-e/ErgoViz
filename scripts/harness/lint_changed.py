@@ -10,8 +10,21 @@ from pathlib import Path
 from typing import TextIO
 
 from .common import read_json_payload, resolve_repo_root, run_cmd
-from .lint_runner import check_workflow_safety
+from .lint_runner import check_workflow_safety, has_moonbit_module
 from .selfcheck import run_selfcheck
+
+MOONBIT_EXACT_PATHS: frozenset[str] = frozenset(
+    {"moon.mod", "moon.mod.json", "moon.pkg", "moon.pkg.json"}
+)
+MOONBIT_NESTED_SUFFIXES: tuple[str, ...] = ("/moon.pkg", "/moon.pkg.json")
+
+
+def _is_moonbit_path(rel_path: str) -> bool:
+    return (
+        rel_path.endswith(".mbt")
+        or rel_path in MOONBIT_EXACT_PATHS
+        or rel_path.endswith(MOONBIT_NESTED_SUFFIXES)
+    )
 
 
 def _changed_files(repo_root: Path, env: dict[str, str]) -> list[str]:
@@ -107,11 +120,8 @@ def check_changed(
             )
             errors.append(f"workflow-safety failed:\n{detail}")
 
-    mbt_changed = any(
-        p.endswith(".mbt") or p in ("moon.mod.json", "moon.pkg.json") or p.endswith("/moon.pkg.json")
-        for p in changed
-    )
-    if mbt_changed and (repo_root / "moon.mod.json").is_file():
+    mbt_changed = any(_is_moonbit_path(p) for p in changed)
+    if mbt_changed and has_moonbit_module(repo_root):
         fmt = run_cmd(["moon", "fmt", "--check"], cwd=repo_root, env=eff_env, timeout=180)
         if not fmt.not_found and fmt.returncode != 0:
             errors.append(f"moon fmt --check failed:\n{(fmt.stdout + fmt.stderr).strip()}")

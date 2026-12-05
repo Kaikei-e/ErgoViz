@@ -1,0 +1,133 @@
+name: MoonBit compiler & dual-host verification
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "moon.mod"
+      - "moon.mod.json"
+      - "src/**"
+      - "hosts/**"
+      - "tests/**"
+      - "docs/ADR/**"
+      - ".github/workflows/moonbit-compiler.yml"
+  pull_request:
+    paths:
+      - "moon.mod"
+      - "moon.mod.json"
+      - "src/**"
+      - "hosts/**"
+      - "tests/**"
+      - "docs/ADR/**"
+      - ".github/workflows/moonbit-compiler.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compiler:
+    name: MoonBit compiler & dual-host tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      WASMTIME_VERSION: "v48.0.11"
+      WASMTIME_SHA256: "662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192"
+      MOONBIT_VERSION: "1.0.0-rc1+3c0520448"
+      MOONBIT_TARBALL_SHA256: "113527a9037fe12e463e6ac1e7698116bf703730243096328e4ac7e2774307c0"
+      MOONBIT_CORE_SHA256: "a3f7d82f1195e28ad9aad7b9b8b4cbca490cbf8146b306a376ea3beba4173751"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install pytest
+        run: python -m pip install --quiet pytest==8.4.1
+
+      - name: Cache Wasmtime binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.wasmtime/bin/wasmtime
+          key: wasmtime-${{ runner.os }}-${{ runner.arch }}-${{ env.WASMTIME_VERSION }}-${{ env.WASMTIME_SHA256 }}
+
+      - name: Install Wasmtime
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.wasmtime/bin"
+          echo "$HOME/.wasmtime/bin" >> "$GITHUB_PATH"
+          if [ ! -x "$HOME/.wasmtime/bin/wasmtime" ]; then
+            archive="wasmtime-${WASMTIME_VERSION}-x86_64-linux.tar.xz"
+            tmp_dir="$(mktemp -d)"
+            trap 'rm -rf "${tmp_dir}"' EXIT
+            curl -fsSL "https://github.com/bytecodealliance/wasmtime/releases/download/${WASMTIME_VERSION}/${archive}" -o "${tmp_dir}/${archive}"
+            printf '%s  %s\n' "${WASMTIME_SHA256}" "${tmp_dir}/${archive}" | sha256sum -c -
+            tar -xJf "${tmp_dir}/${archive}" -C "${tmp_dir}"
+            install -m 0755 "${tmp_dir}/wasmtime-${WASMTIME_VERSION}-x86_64-linux/wasmtime" "$HOME/.wasmtime/bin/wasmtime"
+          fi
+          "$HOME/.wasmtime/bin/wasmtime" --version
+
+      - name: Cache MoonBit toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.moon
+          key: moonbit-${{ runner.os }}-${{ runner.arch }}-${{ env.MOONBIT_VERSION }}-${{ env.MOONBIT_TARBALL_SHA256 }}-${{ env.MOONBIT_CORE_SHA256 }}
+
+      - name: Install MoonBit
+        run: |
+          set -euo pipefail
+          moon_home="$HOME/.moon"
+          echo "${moon_home}/bin" >> "$GITHUB_PATH"
+          if [ ! -x "${moon_home}/bin/moon" ] || [ ! -d "${moon_home}/lib/core" ]; then
+            version_encoded="${MOONBIT_VERSION//+/%2B}"
+            tmp_dir="$(mktemp -d)"
+            trap 'rm -rf "${tmp_dir}"' EXIT
+            curl -fsSL "https://cli.moonbitlang.com/binaries/${version_encoded}/moonbit-linux-x86_64.tar.gz" -o "${tmp_dir}/moonbit.tar.gz"
+            printf '%s  %s\n' "${MOONBIT_TARBALL_SHA256}" "${tmp_dir}/moonbit.tar.gz" | sha256sum -c -
+            curl -fsSL "https://cli.moonbitlang.com/cores/core-${version_encoded}.tar.gz" -o "${tmp_dir}/core.tar.gz"
+            printf '%s  %s\n' "${MOONBIT_CORE_SHA256}" "${tmp_dir}/core.tar.gz" | sha256sum -c -
+            rm -rf "${moon_home}"
+            mkdir -p "${moon_home}"
+            tar -xzf "${tmp_dir}/moonbit.tar.gz" -C "${moon_home}"
+            ln -sfn moon "${moon_home}/bin/moonx"
+            find "${moon_home}/bin" -maxdepth 1 -type f -exec chmod +x {} +
+            chmod +x "${moon_home}/bin/internal/tcc"
+            rm -rf "${moon_home}/lib/core"
+            tar -xzf "${tmp_dir}/core.tar.gz" -C "${moon_home}/lib"
+            MOON_HOME="${moon_home}" PATH="${moon_home}/bin:${PATH}" "${moon_home}/bin/moon" -C "${moon_home}/lib/core" bundle --warn-list -a --all
+          fi
+          "${moon_home}/bin/moon" version --all
+
+      - name: Check JS host wrapper syntax
+        run: |
+          node --version
+          node --check hosts/js/ergoviz-wasm.mjs
+          node --check hosts/js/cli.mjs
+
+      - name: Check MoonBit formatting
+        run: moon fmt --check
+
+      - name: Check MoonBit WASM build without warnings
+        run: moon check --target wasm --deny-warn
+
+      - name: Run MoonBit WASM tests
+        run: moon test --target wasm
+
+      - name: Build release WASM artifact
+        run: moon build --target wasm --release
+
+      - name: Run worktree hygiene check
+        run: python3 scripts/harness/ergoviz-harness hygiene
+
+      - name: Run dual-host WASM tests
+        run: python3 -m pytest -q tests/test_wasm_dual_host.py

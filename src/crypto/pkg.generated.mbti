@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "kaikei-e/ergoviz/crypto"
+
+// Values
+pub fn base64_encode(Bytes) -> String
+
+pub fn sha256_base64(Bytes) -> String
+
+pub fn sha256_bytes(Bytes) -> Bytes
+
+pub fn sha256_hex(Bytes) -> String
+
+pub fn sha256_utf8_base64(String) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

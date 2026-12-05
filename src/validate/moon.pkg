@@ -1,0 +1,10 @@
+// Pure MoonBit Layer 1 ADR parser and two-plane validator (zero external deps).
+import {
+  "kaikei-e/ergoviz/ir",
+  "kaikei-e/ergoviz/yaml",
+  "kaikei-e/ergoviz/markdown",
+}
+
+import {
+  "kaikei-e/ergoviz/ir",
+} for "test"

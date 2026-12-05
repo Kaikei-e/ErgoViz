@@ -1,0 +1,10 @@
+import {
+  "kaikei-e/ergoviz/ir",
+  "kaikei-e/ergoviz/validate",
+  "kaikei-e/ergoviz/render",
+}
+
+import {
+  "kaikei-e/ergoviz/ir",
+  "kaikei-e/ergoviz/crypto",
+} for "test"

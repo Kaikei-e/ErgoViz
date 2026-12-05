@@ -1,0 +1,15 @@
+import {
+  "kaikei-e/ergoviz/compiler",
+  "kaikei-e/ergoviz/ir",
+  "moonbitlang/core/encoding/utf8",
+}
+
+import {
+  "moonbitlang/core/encoding/utf8",
+} for "test"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "wasm": { "export-memory-name": "memory" } },
+)

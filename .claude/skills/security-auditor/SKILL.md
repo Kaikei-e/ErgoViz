@@ -42,7 +42,7 @@ ErgoViz のコードは開発者マシン・CI・またはクライアント／�
 | 外部入力データ・テキスト・設定ファイル | パーサ・デシリアライザ・設定ローダ | 異常終了・トラップしないこと、意図しないコード／出力が混入しないこと |
 | CLI 引数・環境変数・ファイルパス | ハーネス・スクリプト・CLI エントリポイント | コマンドインジェクション・パス traversal・意図しない上書きが起きないこと |
 | ホスト／FFI 境界（MoonBit / WebAssembly） | `extern` バインディング・線形メモリ・JS/ホスト連携 | 境界外アクセス・未検証データの信用・ホスト側へのインジェクションが起きないこと |
-| 依存パッケージ・GitHub Actions | `moon.mod.json`・lockfile・`.github/workflows/` | サプライチェーン（pin 漏れ、危険なトリガ、未検証スクリプト） |
+| 依存パッケージ・GitHub Actions | `moon.mod` / `moon.mod.json`・`moon.pkg` / `moon.pkg.json`・lockfile・`.github/workflows/` | サプライチェーン（pin 漏れ、危険なトリガ、未検証スクリプト） |
 
 重みのあるカテゴリは **A03 Supply Chain / A05 Injection / A08 Integrity / A10 Exceptional Conditions**、
 次点で **A02 Misconfiguration（CI・設定）** と **A06 Insecure Design**。
@@ -113,7 +113,7 @@ grep -rn 'uses:' .github/workflows/                       # Actions が tag 参�
 grep -rnE 'pull_request_target|workflow_run' .github/workflows/
 ```
 
-観点: 依存のバージョン固定（`moon.mod.json` / lockfile）、GitHub Actions の SHA pinning と権限最小化（`permissions:`）、`zizmor`・`actionlint` の指摘、CI での `continue-on-error: true` や `|| true` によるゲート無力化の有無。
+観点: 依存のバージョン固定（`moon.mod` / `moon.mod.json` / `moon.pkg` / `moon.pkg.json` / lockfile）、GitHub Actions の SHA pinning と権限最小化（`permissions:`）、`zizmor`・`actionlint` の指摘、CI での `continue-on-error: true` や `|| true` によるゲート無力化の有無。
 
 ### Step 6: Severity grading & report output
 

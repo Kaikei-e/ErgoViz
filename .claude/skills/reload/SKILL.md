@@ -17,7 +17,7 @@ disable-model-invocation: true
 2. `./AGENTS.md` — エージェント共通ルール、開発規約
 3. `docdag` 経由で `docs/ADR/` の現行 ADR（`docdag prime`、`docdag query --binding --fields id,title,status,path`、必要なものは `docdag context <id>`）を確認する。
    `docs/ADR/` を Glob やシェル読み取りで総当たりせず、`docdag` を使う。ステータスが `superseded` / `withdrawn` のものは現行契約として扱わない
-4. 必要時のみ `docdag.yaml`（ADR スキーマ）や `moon.mod.json`（存在時）
+4. 必要時のみ `docdag.yaml`（ADR スキーマ）や `moon.mod` / `moon.mod.json`（存在時）
 
 スキルは各自の frontmatter から発見されるので、ここで読む必要はない。
 `docs/internal/` は `.gitignore` された私的ドラフト置き場であり、契約ではない。読み直し・引用・転記の対象にしない。

@@ -17,7 +17,7 @@ allowed-tools:
 
 - **着手時（本番ファイル編集前）**: 新機能・バグ修正・リファクタリングのいずれであっても、本番ファイルを変える前に binding ADR を確認し `docs/ADR/NNNNNN.md`（`status: proposed`）を起票する。
 - **免除対象（ADR 起票なしで編集可）**: リポジトリ外、git-ignore 対象、**`docs/**`・`docdag.yaml`・任意の `*.md`・`LICENSE`・`.gitignore`・`.worktreeinclude`**、および **テスト**（`tests/**`・`testdata/**`・`fixtures/**`・`**/*_test.mbt`・`**/*_wbtest.mbt`・`**/__snapshot__/**`）。
-  - それ以外（`scripts/**`・`.claude/**`・`.agents/**`・`.codex/**`・`.github/**`・`*.mbt`・`moon.mod.json`・`moon.pkg.json` 等）はすべて本番扱いとなる。
+  - それ以外（`scripts/**`・`.claude/**`・`.agents/**`・`.codex/**`・`.github/**`・`src/**`・`hosts/**`・`*.mbt`・`moon.mod`・`moon.mod.json`・`moon.pkg`・`moon.pkg.json` 等）はすべて本番扱いとなる。`moon.mod` / `moon.mod.json` / `moon.pkg` / `moon.pkg.json` / `*.mbt` / `src/**` / `hosts/**` は `compiler` コンポーネントに対応し、`affected_components` の許可語彙は `compiler` / `harness` / `docs` / `ci` / `tooling` / `repo-wide` である。
   - テストのみの編集は ADR 起票を免除されるが、`docdag validate` 失敗時は fail-closed でブロックされる。
   - 1 回のパッチに免除対象と本番ファイルが混在する場合は本番側で ADR が必須となる。
 - **無条件リトライ不可・`--skip` なし**: 有効な ADR が存在しない限り `PreToolUse` は exit `2`（Antigravity は `decision: "deny"`）でブロックし続ける。

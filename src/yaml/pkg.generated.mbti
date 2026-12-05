@@ -1,0 +1,50 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "kaikei-e/ergoviz/yaml"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn parse_yaml(String, base_line? : Int32, base_col? : Int32) -> Result[YamlNode, Array[YamlError]]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct YamlError {
+  code : String
+  span : YamlSpan
+  message : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct YamlKeyValue {
+  key : String
+  key_span : YamlSpan
+  value : YamlValue
+  value_span : YamlSpan
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct YamlNode {
+  value : YamlValue
+  span : YamlSpan
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct YamlSpan {
+  line : Int32
+  col : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum YamlValue {
+  Scalar(String)
+  Sequence(Array[YamlNode])
+  Mapping(Array[YamlKeyValue])
+}
+
+// Type aliases
+
+// Traits

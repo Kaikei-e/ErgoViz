@@ -27,6 +27,12 @@ TARGETS: tuple[str, ...] = (
 ELEVATED_TRIGGER_RE = re.compile(r"^\s*(?:pull_request_target|workflow_run)\s*:")
 SWALLOW_RE = re.compile(r"(?:\|\|\s*(?:true|:|echo\b|exit\s+0)|continue-on-error\s*:\s*true)")
 SWALLOW_OK_RE = re.compile(r"#\s*swallow-ok\s*:\s*\S.{9,}")
+MOONBIT_ROOT_MANIFESTS: tuple[str, ...] = ("moon.mod", "moon.mod.json")
+
+
+def has_moonbit_module(repo_root: Path) -> bool:
+    """Return True when a MoonBit root manifest exists at repo_root."""
+    return any((repo_root / name).is_file() for name in MOONBIT_ROOT_MANIFESTS)
 
 
 def check_workflow_safety(
@@ -116,7 +122,7 @@ def check_workflow_safety(
 
 
 def _run_moonbit(repo_root: Path, out: TextIO, err: TextIO, env: dict[str, str]) -> int:
-    if not (repo_root / "moon.mod.json").is_file():
+    if not has_moonbit_module(repo_root):
         return 0
     rc = 0
     for label, cmd in (

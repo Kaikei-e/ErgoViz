@@ -36,14 +36,14 @@ ErgoViz の ADR は **2 段階ライフサイクル（Phase 1 実装前ドラフ
 3. **ドラフト執筆**: `docs/ADR/template.md` を Read で開き、そのセクション見出し順に従って `status: proposed`・`## Status\n\nProposed` で `docs/ADR/NNNNNN.md` を作成する。
    - **`depends-on` または `supersedes` に記載する各 ID は、題名や要約だけで選ばず、辺を追加する前に必ず 1 本ずつ `docdag context <id>`（テーブル等の全文確認には `docdag context <id> --section <heading>`）で `Decision` / `Consequences` を読むこと**。緊張関係が見つかれば `## Context` または `## Decision` に明記する。
    - 既存 binding ADR を置換予定のときは、`proposed` 段階では本文に `[[000NNN]]` を明記し、**frontmatter から `supersedes:` を省略する**（Phase 2 の `accepted` 昇格時に旧 ADR の `status: superseded` と同一変更で追加する）。
-   - `affected_components` は `harness`, `docs`, `ci`, `tooling`, `repo-wide` から 1 つ以上必須。`depends-on` / `supersedes` が不要ならキーごと省略する（空 stub は `empty_edge` エラー）。
+   - `affected_components` は `compiler`, `harness`, `docs`, `ci`, `tooling`, `repo-wide` から 1 つ以上必須（`moon.mod` / `moon.mod.json` / `moon.pkg` / `moon.pkg.json` / `*.mbt` / `src/**` / `hosts/**` は `compiler` に対応）。`depends-on` / `supersedes` が不要ならキーごと省略する（空 stub は `empty_edge` エラー）。
 4. **検証**: `docdag validate --touching docs/ADR/NNNNNN.md`（findings が 0 になるまで修正して再検証）。
 5. **実装へ進む**: 検証済みの `docs/ADR/NNNNNN.md` が作業ツリー（staged・unstaged・untracked）に存在すれば `ergoviz-harness preflight` ゲートは自動通過する。
 
 ### Phase 2: `--finalize`（実装・テスト green 後の確定昇格）
 
 1. **実装確認（Prove It Works）**: 対象領域のテスト・リントをすべて通す（落ちていたら `accepted` へ昇格しない）。
-   - MoonBit（`moon.mod.json` がリポジトリルートに存在する場合）: `moon check && moon test && moon fmt --check`（単一パッケージは `moon test -p <package>`。`moon.mod.json` が無い間は `./scripts/lint/run.sh moonbit` が no-op で通過する）
+   - MoonBit（`moon.mod` または `moon.mod.json` がリポジトリルートに存在する場合。パッケージ設定は `moon.pkg` / `moon.pkg.json`）: `moon check && moon test && moon fmt --check`（単一パッケージは `moon test -p <package>`。ルートマニフェストが無い間は `./scripts/lint/run.sh moonbit` が no-op で通過する）
    - ハーネス / Python: `python3 -m pytest -q tests`
    - リポジトリ全体: `./scripts/lint/run.sh repo`
 2. **本文・結果の更新**: 実装で確定した事実・計測値・Consequences（Pros / Cons / Tradeoffs）・再検討条件をドラフトに反映する。

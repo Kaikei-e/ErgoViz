@@ -33,7 +33,7 @@ allowed-tools: Read, Grep, Glob, Bash, Agent
 | 運用ルール（コマンド、禁止事項、共有ルール） | `CLAUDE.md`, `AGENTS.md` |
 | ADR スキーマ・必須セクション・語彙 | `docdag.yaml`, `docs/ADR/template.md` |
 | ハーネス・リント契約 | `scripts/harness/`, `scripts/lint/run.sh` |
-| 実装コード・パッケージ構成（存在時） | `moon.mod.json`, `**/*.mbt`, `tests/` |
+| 実装コード・パッケージ構成（存在時） | `moon.mod` / `moon.mod.json`, `moon.pkg` / `moon.pkg.json`, `**/*.mbt`, `hosts/`, `tests/` |
 
 判断の優先順位は **コード > binding ADR > `CLAUDE.md` / `AGENTS.md` > その他の文書**。
 
@@ -55,7 +55,7 @@ allowed-tools: Read, Grep, Glob, Bash, Agent
 ### 文書と実装のズレを機械的に見る
 
 - `./scripts/lint/run.sh adr` — ADR グラフの整合性・追記専用不変条件（`--immutable-since origin/main`）・`adr-gate` を検査する。
-- `./scripts/lint/run.sh repo` — ADR・ハーネス・workflow-safety・MoonBit（`moon.mod.json` 存在時）・hygiene を一括検査する。
+- `./scripts/lint/run.sh repo` — ADR・ハーネス・workflow-safety・MoonBit（`moon.mod` / `moon.mod.json` 存在時）・hygiene を一括検査する。
 - `./scripts/harness/ergoviz-harness selfcheck` — `CLAUDE.md`/`AGENTS.md` の共有ブロック一致や `.claude/skills` と `.agents/skills` の一致、フック配線整合性を検査する。
 
 ## セッション中の振る舞い
@@ -66,7 +66,7 @@ allowed-tools: Read, Grep, Glob, Bash, Agent
 
 ### 実装の有無を推測で断じない
 
-「まだ無い」「もうある」と主張する前に、必ずリポジトリの実ファイル（`moon.mod.json` の有無、`*.mbt`、テストファイル、`scripts/harness/`）やテスト実行で確認する。
+「まだ無い」「もうある」と主張する前に、必ずリポジトリの実ファイル（`moon.mod` / `moon.mod.json` の有無、`*.mbt`、`hosts/`、テストファイル、`scripts/harness/`）やテスト実行で確認する。
 
 ### 曖昧な言葉を尖らせる
 
@@ -87,7 +87,7 @@ allowed-tools: Read, Grep, Glob, Bash, Agent
 
 証拠として使えるもの:
 
-- `moon test`（`moon.mod.json` が存在するとき。単一パッケージは `moon test -p <package>`）
+- `moon test`（`moon.mod` または `moon.mod.json` が存在するとき。単一パッケージは `moon test -p <package>`）
 - `python3 -m pytest -q tests` — ハーネス・CLI の振る舞い
 - `./scripts/lint/run.sh repo` / `./scripts/harness/ergoviz-harness selfcheck` — 文書・設定・ハーネスの一致
 

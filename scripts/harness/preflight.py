@@ -24,6 +24,7 @@ from .common import (
     payload_tool_call,
     read_json_payload,
     resolve_git_identity,
+    resolve_non_strict,
     resolve_real_path,
     resolve_repo_root,
     run_cmd,
@@ -44,6 +45,9 @@ TEST_PATH_SEGMENTS: frozenset[str] = frozenset(
     {"tests", "testdata", "fixtures", "__snapshot__"}
 )
 TEST_FILE_SUFFIXES: tuple[str, ...] = ("_test.mbt", "_wbtest.mbt")
+MOONBIT_CONFIG_BASENAMES: frozenset[str] = frozenset(
+    {"moon.mod", "moon.mod.json", "moon.pkg", "moon.pkg.json"}
+)
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,9 @@ def derive_scope_from_relpath(rel_path: str, is_dir: bool = False) -> str:
         if len(parts) >= 2 and parts[1] == "harness":
             return "harness"
         return "tooling"
+    base = parts[-1]
+    if parts[0] in ("src", "hosts") or base in MOONBIT_CONFIG_BASENAMES or base.endswith(".mbt"):
+        return "compiler"
     return "repo-wide"
 
 
@@ -143,18 +150,19 @@ def _resolve_file_in_repo(
     p = Path(raw_path).expanduser()
     joined = p if p.is_absolute() else (Path(base_cwd) / p)
     joined = Path(os.path.abspath(str(joined)))
-    target_is_dir = joined.is_dir()
-    probe = joined if target_is_dir else joined.parent
+    abs_target = resolve_non_strict(joined)
+    if abs_target.is_symlink():
+        try:
+            abs_target = abs_target.resolve(strict=False)
+        except (OSError, RuntimeError):
+            pass
+    target_is_dir = abs_target.is_dir()
+    probe = abs_target if target_is_dir else abs_target.parent
     while not probe.is_dir():
         if probe.parent == probe:
             return None
         probe = probe.parent
     probe_real = resolve_real_path(probe)
-    try:
-        tail = joined.relative_to(probe)
-    except ValueError:
-        return None
-    abs_target = Path(os.path.abspath(str(probe_real / tail)))
 
     if probe_real not in git_cache:
         git_cache[probe_real] = resolve_git_identity(probe_real, env=env)

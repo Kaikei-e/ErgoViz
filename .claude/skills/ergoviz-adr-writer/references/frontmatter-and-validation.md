@@ -9,7 +9,7 @@
 | `title` | 必須 | 決定内容を一文で記述（ADR 番号は含めない） |
 | `date` | 必須 | `YYYY-MM-DD`（当日） |
 | `status` | 必須 | `proposed`（Phase 1 ドラフト）、`accepted`（Phase 2 確定）、`superseded`（他 ADR に置換された旧 ADR）、`withdrawn`（後継なしで撤回）。誰も置換していない文書を `superseded` にすると `superseded_orphan` エラーになる |
-| `affected_components` | 必須（1 件以上） | 次の許可語彙から 1 つ以上を選択: `harness`, `docs`, `ci`, `tooling`, `repo-wide` |
+| `affected_components` | 必須（1 件以上） | 次の許可語彙から 1 つ以上を選択: `compiler`, `harness`, `docs`, `ci`, `tooling`, `repo-wide`（`moon.mod` / `moon.mod.json` / `moon.pkg` / `moon.pkg.json` / `*.mbt` / `src/**` / `hosts/**` は `compiler` に対応） |
 | `tags` | 任意 | 分類用タグのリスト |
 | `depends-on` | 任意 | 前提・拡張・部分修正する 6 桁 ADR ID（クォート付き）のリスト（例: `["000001"]`）。辺を追加する前に必ず `docdag context <id>`（テーブル等の全文確認には `--section <heading>`）で対象を読む。不要ならキーごと省略（空リストや空 stub は `empty_edge` エラー） |
 | `supersedes` | 任意 | 完全置換する 6 桁 ADR ID（クォート付き）のリスト。下の「2 段階ルール」に従い、`proposed` 段階では省略し、`accepted` 昇格時に旧 ADR の `status: superseded` と同時に追加する（本文にも `[[000NNN]]` を明記） |

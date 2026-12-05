@@ -589,33 +589,36 @@ def _extract_nested_scripts(remaining: list[Token]) -> list[str]:
 
 
 def is_protected_env_name(name: str) -> bool:
-    is_env = name == ".env" or name.startswith(".env.") or name.endswith(".env")
+    lowered = name.lower()
+    is_env = lowered == ".env" or lowered.startswith(".env.") or lowered.endswith(".env")
     if not is_env:
         return False
-    return not any(name.endswith(suf) for suf in ENV_ALLOWED_SUFFIXES)
+    return not any(lowered.endswith(suf) for suf in ENV_ALLOWED_SUFFIXES)
 
 
 def _check_static_protected(raw_path: str, norm_path: Path) -> str:
     name = norm_path.name
+    lowered_name = name.lower()
     if is_protected_env_name(name):
         return (
             f"Blocked edit to {raw_path}: environment files matching .env are protected "
             "unless they end in .example, .template, or .sample."
         )
     for suf in KEY_SUFFIXES:
-        if name.endswith(suf):
+        if lowered_name.endswith(suf):
             return (
                 f"Blocked edit to {raw_path}: private key/certificate files (*.key, *.pem) "
                 "must not be modified directly by agents."
             )
-    if name == ".git":
+    if lowered_name == ".git":
         return (
             f"Blocked edit to {raw_path}: '.git' is protected. "
             "Use standard git CLI commands instead."
         )
     for seg in norm_path.parent.parts:
-        if seg in PROTECTED_DIRS:
-            if seg == ".git":
+        lowered_seg = seg.lower()
+        if lowered_seg in PROTECTED_DIRS:
+            if lowered_seg == ".git":
                 return (
                     f"Blocked edit to {raw_path}: files inside '.git' are protected. "
                     "Use standard git CLI commands instead."
