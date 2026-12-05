@@ -3,10 +3,28 @@
 const MAX_INPUT_CODE_UNITS : Int32 = 4_194_304
 
 ///|
-priv enum ConsequencesSlot {
+#derive(Eq)
+priv enum SlotKind {
+  Pros
+  ConsTradeoffs
+  Risks
   Unknowns
   RevisitThreshold
-  ConsTradeoffs
+}
+
+///|
+priv struct SlotBuckets {
+  pros : Array[@ir.Block]
+  seen_pros : Map[String, Bool]
+  cons_tradeoffs : Array[@ir.Block]
+  seen_cons_tradeoffs : Map[String, Bool]
+  risks : Array[@ir.Block]
+  seen_risks : Map[String, Bool]
+  unknowns : Array[@ir.Block]
+  unknown_items : Array[String]
+  seen_unknown_items : Map[String, Bool]
+  revisit_thresholds : Array[@ir.Block]
+  seen_revisit_thresholds : Map[String, Bool]
 }
 
 ///|
@@ -104,52 +122,152 @@ fn block_has_meaningful_content(block : @ir.Block) -> Bool {
       } else {
         table_row_meaningful_text(headers) is Some(_)
       }
-    @ir.Block::Compare(_) | @ir.Block::Tree(_) => true
+    @ir.Block::Compare(_)
+    | @ir.Block::Tree(_)
+    | @ir.Block::Flow(_)
+    | @ir.Block::Metrics(_) => true
   }
 }
 
 ///|
-fn append_unknown_items(block : @ir.Block, out : Array[String]) -> Unit {
-  match block {
-    @ir.Block::BulletList(items) | @ir.Block::OrderedList(items) =>
-      for item in items {
-        let text = trim_ws(inlines_to_plain_text(item.inlines))
-        if !is_placeholder_text(text) {
-          out.push(text)
-        }
-        for child in item.children {
-          append_unknown_items(child, out)
-        }
+fn record_unique_slot_text(
+  text : String,
+  seen : Map[String, Bool],
+  items_out : Array[String]?,
+) -> Bool {
+  if is_placeholder_text(text) || seen.contains(text) {
+    return false
+  }
+  seen[text] = true
+  match items_out {
+    Some(list) => list.push(text)
+    None => ()
+  }
+  true
+}
+
+///|
+fn filter_slot_list_items(
+  items : Array[@ir.ListItem],
+  seen : Map[String, Bool],
+  items_out : Array[String]?,
+) -> Array[@ir.ListItem] {
+  let out : Array[@ir.ListItem] = []
+  for item in items {
+    let text = trim_ws(inlines_to_plain_text(item.inlines))
+    let is_fresh = record_unique_slot_text(text, seen, items_out)
+    let filtered_children : Array[@ir.Block] = []
+    for child in item.children {
+      match filter_slot_block(child, seen, items_out) {
+        Some(f_child) => filtered_children.push(f_child)
+        None => ()
       }
+    }
+    if is_fresh || !filtered_children.is_empty() {
+      out.push({ inlines: item.inlines, children: filtered_children, })
+    }
+  }
+  out
+}
+
+///|
+fn filter_slot_block(
+  block : @ir.Block,
+  seen : Map[String, Bool],
+  items_out : Array[String]?,
+) -> @ir.Block? {
+  match block {
+    @ir.Block::Heading(..) => None
     @ir.Block::Paragraph(inlines) => {
       let text = trim_ws(inlines_to_plain_text(inlines))
-      if !is_placeholder_text(text) {
-        out.push(text)
+      if record_unique_slot_text(text, seen, items_out) {
+        Some(block)
+      } else {
+        None
+      }
+    }
+    @ir.Block::BulletList(items) => {
+      let filtered = filter_slot_list_items(items, seen, items_out)
+      if filtered.is_empty() {
+        None
+      } else {
+        Some(@ir.Block::BulletList(filtered))
+      }
+    }
+    @ir.Block::OrderedList(items) => {
+      let filtered = filter_slot_list_items(items, seen, items_out)
+      if filtered.is_empty() {
+        None
+      } else {
+        Some(@ir.Block::OrderedList(filtered))
       }
     }
     @ir.Block::CodeBlock(code~, ..) => {
       let text = trim_ws(code)
-      if !is_placeholder_text(text) {
-        out.push(text)
+      if record_unique_slot_text(text, seen, items_out) {
+        Some(block)
+      } else {
+        None
       }
     }
     @ir.Block::Table(headers~, rows~) =>
       if !rows.is_empty() {
+        let filtered_rows : Array[Array[Array[@ir.Inline]]] = []
         for row in rows {
           match table_row_meaningful_text(row) {
-            Some(summary) => out.push(summary)
+            Some(summary) =>
+              if record_unique_slot_text(summary, seen, items_out) {
+                filtered_rows.push(row)
+              }
             None => ()
           }
         }
+        if filtered_rows.is_empty() {
+          None
+        } else {
+          Some(@ir.Block::Table(headers~, rows=filtered_rows))
+        }
       } else {
         match table_row_meaningful_text(headers) {
-          Some(summary) => out.push(summary)
-          None => ()
+          Some(summary) =>
+            if record_unique_slot_text(summary, seen, items_out) {
+              Some(block)
+            } else {
+              None
+            }
+          None => None
         }
       }
-    @ir.Block::Compare(cb) => out.push("Decision comparison: " + cb.verdict)
-    @ir.Block::Tree(tb) => out.push(tb.title)
-    @ir.Block::Heading(..) => ()
+    @ir.Block::Compare(cb) => {
+      if items_out is Some(_) {
+        ignore(
+          record_unique_slot_text(
+            "Decision comparison: " + cb.verdict,
+            seen,
+            items_out,
+          ),
+        )
+      }
+      Some(block)
+    }
+    @ir.Block::Tree(tb) => {
+      if items_out is Some(_) {
+        ignore(record_unique_slot_text(tb.title, seen, items_out))
+      }
+      Some(block)
+    }
+    @ir.Block::Flow(fb) => {
+      if items_out is Some(_) {
+        ignore(record_unique_slot_text(fb.title, seen, items_out))
+      }
+      Some(block)
+    }
+    @ir.Block::Metrics(mb) => {
+      if items_out is Some(_) {
+        ignore(record_unique_slot_text(mb.title, seen, items_out))
+      }
+      Some(block)
+    }
   }
 }
 
@@ -163,7 +281,9 @@ fn raw_block_span(raw_block : @markdown.RawBlock) -> @ir.Span {
     | @markdown.RawBlock::CodeBlock(span~, ..)
     | @markdown.RawBlock::Table(span~, ..) => span
     @markdown.RawBlock::EvCompareRaw(fence_span~, ..)
-    | @markdown.RawBlock::EvTreeRaw(fence_span~, ..) => fence_span
+    | @markdown.RawBlock::EvTreeRaw(fence_span~, ..)
+    | @markdown.RawBlock::EvFlowRaw(fence_span~, ..)
+    | @markdown.RawBlock::EvMetricsRaw(fence_span~, ..) => fence_span
   }
 }
 
@@ -173,13 +293,18 @@ fn convert_raw_list_items(
   unclosed_fence : @ir.Span?,
   compares : Array[@ir.CompareBlock],
   trees : Array[@ir.TreeBlock],
+  flows : Array[@ir.FlowBlock],
+  metrics : Array[@ir.MetricsBlock],
   diags : Array[@ir.Diagnostic],
 ) -> Array[@ir.ListItem] {
   let out : Array[@ir.ListItem] = []
   for item in raw_items {
     let children : Array[@ir.Block] = []
     for child in item.children {
-      match convert_raw_block(child, unclosed_fence, compares, trees, diags) {
+      match
+        convert_raw_block(
+          child, unclosed_fence, compares, trees, flows, metrics, diags,
+        ) {
         Some(blk) => children.push(blk)
         None => ()
       }
@@ -195,6 +320,8 @@ fn convert_raw_block(
   unclosed_fence : @ir.Span?,
   compares : Array[@ir.CompareBlock],
   trees : Array[@ir.TreeBlock],
+  flows : Array[@ir.FlowBlock],
+  metrics : Array[@ir.MetricsBlock],
   diags : Array[@ir.Diagnostic],
 ) -> @ir.Block? {
   match raw_block {
@@ -205,13 +332,17 @@ fn convert_raw_block(
     @markdown.RawBlock::BulletList(items~, ..) =>
       Some(
         @ir.Block::BulletList(
-          convert_raw_list_items(items, unclosed_fence, compares, trees, diags),
+          convert_raw_list_items(
+            items, unclosed_fence, compares, trees, flows, metrics, diags,
+          ),
         ),
       )
     @markdown.RawBlock::OrderedList(items~, ..) =>
       Some(
         @ir.Block::OrderedList(
-          convert_raw_list_items(items, unclosed_fence, compares, trees, diags),
+          convert_raw_list_items(
+            items, unclosed_fence, compares, trees, flows, metrics, diags,
+          ),
         ),
       )
     @markdown.RawBlock::CodeBlock(lang~, code~, ..) =>
@@ -242,6 +373,30 @@ fn convert_raw_block(
           None => None
         }
       }
+    @markdown.RawBlock::EvFlowRaw(body~, content_span~, fence_span~) =>
+      if unclosed_fence == Some(fence_span) {
+        None
+      } else {
+        match validate_flow(body, content_span, fence_span, diags) {
+          Some(fb) => {
+            flows.push(fb)
+            Some(@ir.Block::Flow(fb))
+          }
+          None => None
+        }
+      }
+    @markdown.RawBlock::EvMetricsRaw(body~, content_span~, fence_span~) =>
+      if unclosed_fence == Some(fence_span) {
+        None
+      } else {
+        match validate_metrics(body, content_span, fence_span, diags) {
+          Some(mb) => {
+            metrics.push(mb)
+            Some(@ir.Block::Metrics(mb))
+          }
+          None => None
+        }
+      }
   }
 }
 
@@ -253,6 +408,18 @@ fn classify_section_kind(raw_text : String) -> @ir.SectionKind {
     "Decision" | "決定" => @ir.SectionKind::Decision
     "Consequences" | "影響とトレードオフ" | "帰結" =>
       @ir.SectionKind::Consequences
+    "Evidence"
+    | "Benchmarks"
+    | "根拠"
+    | "根拠（調査結果・出典）" => @ir.SectionKind::Evidence
+    "Alternatives"
+    | "Considered Alternatives"
+    | "Alternatives Considered"
+    | "Options Considered"
+    | "検討した代替案"
+    | "代替案と棄却理由" => @ir.SectionKind::Alternatives
+    "Related ADRs" | "Related Decisions" | "関連ADR" | "関連 ADR" =>
+      @ir.SectionKind::Related
     _ => @ir.SectionKind::Other(raw_text)
   }
 }
@@ -439,15 +606,232 @@ fn sample_adr_id(width : Int32) -> String {
 }
 
 ///|
-fn classify_consequences_h3(raw_text : String) -> ConsequencesSlot? {
-  match raw_text {
-    "Unknowns" | "未確認" => Some(ConsequencesSlot::Unknowns)
+fn is_slot_trailing_punct(ch : Char) -> Bool {
+  ch == '。' || ch == '：' || ch == ':' || ch == '.'
+}
+
+///|
+fn strip_trailing_single_punct(raw : String) -> String {
+  let trimmed = trim_ws(raw)
+  let chars : Array[Char] = []
+  for ch in trimmed {
+    chars.push(ch)
+  }
+  let len = chars.length()
+  if len > 0 && is_slot_trailing_punct(chars[len - 1]) {
+    let buf = StringBuilder()
+    for i = 0; i < len - 1; i = i + 1 {
+      buf.write_char(chars[i])
+    }
+    trim_ws(buf.to_string())
+  } else {
+    trimmed
+  }
+}
+
+///|
+fn trim_leading_ws(s : String) -> String {
+  let chars : Array[Char] = []
+  for ch in s {
+    chars.push(ch)
+  }
+  let len = chars.length()
+  let mut start = 0
+  while start < len && is_ws(chars[start]) {
+    start += 1
+  }
+  if start == 0 {
+    return s
+  }
+  let buf = StringBuilder()
+  let mut i = start
+  while i < len {
+    buf.write_char(chars[i])
+    i += 1
+  }
+  buf.to_string()
+}
+
+///|
+fn classify_slot_key(raw_key : String) -> SlotKind? {
+  match raw_key {
+    "Unknowns"
+    | "Unverified"
+    | "Open Questions"
+    | "未確認"
+    | "未確認事項"
+    | "確かめていないこと" => Some(SlotKind::Unknowns)
     "Revisit Threshold"
+    | "Verification Gates"
     | "決定を覆す条件"
-    | "決定を覆す条件（Threshold）" =>
-      Some(ConsequencesSlot::RevisitThreshold)
-    "Cons / Tradeoffs" => Some(ConsequencesSlot::ConsTradeoffs)
+    | "決定を覆す条件（Threshold）"
+    | "今後の検証ゲート"
+    | "見直し条件" => Some(SlotKind::RevisitThreshold)
+    "Pros"
+    | "Gains"
+    | "Benefits"
+    | "得るもの"
+    | "メリット"
+    | "利点" => Some(SlotKind::Pros)
+    "Cons"
+    | "Cons / Tradeoffs"
+    | "Tradeoffs"
+    | "Losses"
+    | "失うもの"
+    | "デメリット"
+    | "トレードオフ" => Some(SlotKind::ConsTradeoffs)
+    "Risks" | "Accepted Risks" | "引き受けるリスク" | "リスク" =>
+      Some(SlotKind::Risks)
     _ => None
+  }
+}
+
+///|
+fn classify_slot_heading(raw_text : String) -> SlotKind? {
+  classify_slot_key(strip_trailing_single_punct(raw_text))
+}
+
+///|
+fn strip_required_single_trailing_punct(raw : String) -> String? {
+  let trimmed = trim_ws(raw)
+  let chars : Array[Char] = []
+  for ch in trimmed {
+    chars.push(ch)
+  }
+  let len = chars.length()
+  if len < 2 || !is_slot_trailing_punct(chars[len - 1]) {
+    return None
+  }
+  let mut end = len - 1
+  while end > 0 && is_ws(chars[end - 1]) {
+    end -= 1
+  }
+  if end == 0 || is_slot_trailing_punct(chars[end - 1]) {
+    return None
+  }
+  let buf = StringBuilder()
+  for i = 0; i < end; i = i + 1 {
+    buf.write_char(chars[i])
+  }
+  Some(buf.to_string())
+}
+
+///|
+fn split_leading_bold_key(
+  inlines : Array[@ir.Inline],
+) -> (String, Array[@ir.Inline])? {
+  let len = inlines.length()
+  let mut idx = 0
+  while idx < len {
+    match inlines[idx] {
+      @ir.Inline::Text(text) if trim_ws(text).is_empty() => idx += 1
+      _ => break
+    }
+  }
+  if idx >= len {
+    return None
+  }
+  let children = match inlines[idx] {
+    @ir.Inline::Strong(c) => c
+    _ => return None
+  }
+  let key = match
+    strip_required_single_trailing_punct(inlines_to_plain_text(children)) {
+    Some(k) => k
+    None => return None
+  }
+  let remaining : Array[@ir.Inline] = []
+  let mut trimmed_first = false
+  let mut i = idx + 1
+  while i < len {
+    let item = inlines[i]
+    if !trimmed_first {
+      match item {
+        @ir.Inline::Text(text) => {
+          let t = trim_leading_ws(text)
+          if !t.is_empty() {
+            remaining.push(@ir.Inline::Text(t))
+            trimmed_first = true
+          }
+        }
+        _ => {
+          remaining.push(item)
+          trimmed_first = true
+        }
+      }
+    } else {
+      remaining.push(item)
+    }
+    i += 1
+  }
+  Some((key, remaining))
+}
+
+///|
+fn route_slot_block(
+  slot : SlotKind,
+  blk : @ir.Block,
+  slots : SlotBuckets,
+) -> Unit {
+  match slot {
+    SlotKind::Pros =>
+      match filter_slot_block(blk, slots.seen_pros, None) {
+        Some(filtered) => slots.pros.push(filtered)
+        None => ()
+      }
+    SlotKind::ConsTradeoffs =>
+      match filter_slot_block(blk, slots.seen_cons_tradeoffs, None) {
+        Some(filtered) => slots.cons_tradeoffs.push(filtered)
+        None => ()
+      }
+    SlotKind::Risks =>
+      match filter_slot_block(blk, slots.seen_risks, None) {
+        Some(filtered) => slots.risks.push(filtered)
+        None => ()
+      }
+    SlotKind::Unknowns =>
+      match
+        filter_slot_block(
+          blk,
+          slots.seen_unknown_items,
+          Some(slots.unknown_items),
+        ) {
+        Some(filtered) => slots.unknowns.push(filtered)
+        None => ()
+      }
+    SlotKind::RevisitThreshold =>
+      match filter_slot_block(blk, slots.seen_revisit_thresholds, None) {
+        Some(filtered) => slots.revisit_thresholds.push(filtered)
+        None => ()
+      }
+  }
+}
+
+///|
+fn extract_bold_lead_slots(
+  items : Array[@ir.ListItem],
+  unknowns_only : Bool,
+  slots : SlotBuckets,
+) -> Unit {
+  for item in items {
+    match split_leading_bold_key(item.inlines) {
+      None => ()
+      Some((key, remaining)) =>
+        match classify_slot_key(key) {
+          None => ()
+          Some(slot) => {
+            if unknowns_only && slot != SlotKind::Unknowns {
+              continue
+            }
+            if !is_placeholder_text(inlines_to_plain_text(remaining)) {
+              route_slot_block(slot, @ir.Block::Paragraph(remaining), slots)
+            }
+            for child in item.children {
+              route_slot_block(slot, child, slots)
+            }
+          }
+        }
+    }
   }
 }
 
@@ -623,10 +1007,21 @@ pub fn parse_and_validate_with_schema(
   let sections : Array[@ir.Section] = []
   let compares : Array[@ir.CompareBlock] = []
   let trees : Array[@ir.TreeBlock] = []
-  let unknowns : Array[@ir.Block] = []
-  let unknown_items : Array[String] = []
-  let revisit_thresholds : Array[@ir.Block] = []
-  let cons_tradeoffs : Array[@ir.Block] = []
+  let flows : Array[@ir.FlowBlock] = []
+  let metrics : Array[@ir.MetricsBlock] = []
+  let slots : SlotBuckets = {
+    pros: [],
+    seen_pros: Map([]),
+    cons_tradeoffs: [],
+    seen_cons_tradeoffs: Map([]),
+    risks: [],
+    seen_risks: Map([]),
+    unknowns: [],
+    unknown_items: [],
+    seen_unknown_items: Map([]),
+    revisit_thresholds: [],
+    seen_revisit_thresholds: Map([]),
+  }
 
   let req_count = schema.required_sections.length()
   let required_section_index : Map[String, Int32] = Map([])
@@ -640,7 +1035,7 @@ pub fn parse_and_validate_with_schema(
   let seen_required : Array[Bool] = Array::make(req_count, false)
   let mut max_required_seen : Int32 = -1
   let expected_order = format_required_order(schema.required_sections)
-  let mut active_slot : ConsequencesSlot? = None
+  let mut active_slot : SlotKind? = None
 
   for raw_block in parsed.blocks {
     match raw_block {
@@ -700,16 +1095,17 @@ pub fn parse_and_validate_with_schema(
           cur_sec.blocks.push(blk)
           if cur_sec.kind == @ir.SectionKind::Consequences {
             if level == slot_level {
-              active_slot = classify_consequences_h3(raw_text)
+              active_slot = classify_slot_heading(raw_text)
             } else if level < slot_level {
               active_slot = None
             } else {
               match active_slot {
-                Some(ConsequencesSlot::Unknowns) => ()
-                Some(ConsequencesSlot::RevisitThreshold) =>
-                  revisit_thresholds.push(blk)
-                Some(ConsequencesSlot::ConsTradeoffs) =>
-                  cons_tradeoffs.push(blk)
+                Some(SlotKind::Unknowns) => ()
+                Some(SlotKind::RevisitThreshold) =>
+                  slots.revisit_thresholds.push(blk)
+                Some(SlotKind::Pros) => slots.pros.push(blk)
+                Some(SlotKind::ConsTradeoffs) => slots.cons_tradeoffs.push(blk)
+                Some(SlotKind::Risks) => slots.risks.push(blk)
                 None => ()
               }
             }
@@ -731,6 +1127,8 @@ pub fn parse_and_validate_with_schema(
           parsed.unclosed_fence,
           compares,
           trees,
+          flows,
+          metrics,
           diags,
         )
         match converted {
@@ -738,19 +1136,26 @@ pub fn parse_and_validate_with_schema(
             if !sections.is_empty() {
               let cur_sec = sections[sections.length() - 1]
               cur_sec.blocks.push(blk)
-              if cur_sec.kind == @ir.SectionKind::Consequences {
-                match active_slot {
-                  Some(ConsequencesSlot::Unknowns) =>
-                    if block_has_meaningful_content(blk) {
-                      unknowns.push(blk)
-                      append_unknown_items(blk, unknown_items)
-                    }
-                  Some(ConsequencesSlot::RevisitThreshold) =>
-                    revisit_thresholds.push(blk)
-                  Some(ConsequencesSlot::ConsTradeoffs) =>
-                    cons_tradeoffs.push(blk)
-                  None => ()
-                }
+              match cur_sec.kind {
+                @ir.SectionKind::Consequences =>
+                  match active_slot {
+                    Some(slot) => route_slot_block(slot, blk, slots)
+                    None =>
+                      match blk {
+                        @ir.Block::BulletList(items)
+                        | @ir.Block::OrderedList(items) =>
+                          extract_bold_lead_slots(items, false, slots)
+                        _ => ()
+                      }
+                  }
+                @ir.SectionKind::Context | @ir.SectionKind::Evidence =>
+                  match blk {
+                    @ir.Block::BulletList(items)
+                    | @ir.Block::OrderedList(items) =>
+                      extract_bold_lead_slots(items, true, slots)
+                    _ => ()
+                  }
+                _ => ()
               }
             }
           None => ()
@@ -796,17 +1201,21 @@ pub fn parse_and_validate_with_schema(
         ]),
       )
     Some(frontmatter) => {
-      let audit = compute_audit(compares, cons_tradeoffs)
+      let audit = compute_audit(compares, slots.cons_tradeoffs)
       Ok({
         frontmatter,
         doc_title_h1,
         sections,
         compares,
         trees,
-        unknowns,
-        unknown_items,
-        revisit_thresholds,
-        cons_tradeoffs,
+        flows,
+        metrics,
+        unknowns: slots.unknowns,
+        unknown_items: slots.unknown_items,
+        revisit_thresholds: slots.revisit_thresholds,
+        pros: slots.pros,
+        cons_tradeoffs: slots.cons_tradeoffs,
+        risks: slots.risks,
         adr_refs: parsed.adr_refs,
         audit,
       })

@@ -157,6 +157,56 @@ fn has_diag_code(diags : Array[@ir.Diagnostic], code : String) -> Bool {
 }
 
 ///|
+fn find_duplicate_html_id(html : String) -> String? {
+  let body = extract_body(html)
+  let len = body.length()
+  let seen : Map[String, Bool] = Map([])
+  let mut i : Int32 = 0
+  while i < len {
+    if body.code_unit_at(i).to_int() != 0x3c {
+      i += 1
+      continue
+    }
+    i += 1
+    let mut in_quote = false
+    while i < len {
+      let cu = body.code_unit_at(i).to_int()
+      if cu == 0x22 {
+        in_quote = !in_quote
+        i += 1
+        continue
+      }
+      if !in_quote && cu == 0x3e {
+        i += 1
+        break
+      }
+      if !in_quote &&
+        cu == 0x20 &&
+        i + 4 < len &&
+        body.code_unit_at(i + 1).to_int() == 0x69 &&
+        body.code_unit_at(i + 2).to_int() == 0x64 &&
+        body.code_unit_at(i + 3).to_int() == 0x3d &&
+        body.code_unit_at(i + 4).to_int() == 0x22 {
+        let val_start = i + 5
+        let mut val_end = val_start
+        while val_end < len && body.code_unit_at(val_end).to_int() != 0x22 {
+          val_end += 1
+        }
+        let id_val = slice_units(body, val_start, val_end)
+        if id_val.is_empty() || seen.contains(id_val) {
+          return Some(id_val)
+        }
+        seen[id_val] = true
+        i = val_end + 1
+        continue
+      }
+      i += 1
+    }
+  }
+  None
+}
+
+///|
 fn base_valid_adr() -> String {
   (
     #|---
@@ -672,8 +722,18 @@ test "all three ev-tree forms render cleanly (flat list, compact SVG, large HTML
     contains_str(body, "<title id=\"ev-tree-title-1\">Pipeline</title>"),
   )
   assert_true(contains_str(body, "<desc id=\"ev-tree-desc-1\">"))
-  // Exactly one compact SVG tree (large Japanese tree must use HTML+CSS ortho).
-  assert_eq(count_substr(body, "<svg class=\"ev-tree-svg\""), 1)
+  assert_true(
+    contains_str(body, "aria-labelledby=\"ev-tree-title-2 ev-tree-desc-2\""),
+  )
+  assert_true(
+    contains_str(body, "<title id=\"ev-tree-title-2\">Pipeline</title>"),
+  )
+  assert_true(contains_str(body, "<desc id=\"ev-tree-desc-2\">"))
+  // One compact SVG tree renders once in Lens 1 and once in Lens 5 Archive (large Japanese tree uses HTML+CSS ortho).
+  assert_eq(count_substr(body, "<svg class=\"ev-tree-svg\""), 2)
+  assert_eq(count_substr(body, "id=\"ev-tree-title-1\""), 1)
+  assert_eq(count_substr(body, "id=\"ev-tree-title-2\""), 1)
+  assert_eq(find_duplicate_html_id(html), None)
   // 3. Large Japanese HTML+CSS orthogonal tree
   assert_true(contains_str(body, "ev-tree-large"))
   assert_true(contains_str(body, "ev-tree-ortho"))
@@ -721,7 +781,9 @@ test "XSS, RAWTEXT breakout, and unsafe URL schemes are structurally neutralized
   )
   assert_true(contains_str(html, "&lt;img src=x onerror=alert(1)&gt;"))
   let body = extract_body(html)
-  assert_eq(count_substr(body, "<span class=\"ev-blocked-link\">"), 5)
+  // 5 blocked links render in Lens 4 (Evidence & Context) and 5 in Lens 5 Archive.
+  assert_eq(count_substr(body, "<span class=\"ev-blocked-link\">"), 10)
+  assert_eq(find_duplicate_html_id(html), None)
   assert_true(
     contains_str(
       html, "<a class=\"ev-link ev-link-external\" href=\"https://example.com/spec?a=1&amp;b=2\" rel=\"noopener noreferrer\">Spec</a>",
@@ -1041,4 +1103,252 @@ test "compile_with_config compiles 4-digit Japanese ADR and safely escapes custo
     Err(diags) =>
       assert_true(has_diag_code(diags, "E_CONFIG_UNSUPPORTED_PRESET"))
   }
+}
+
+///|
+test "compile renders ev-flow swimlanes and ev-metrics with clamped threshold and unique IDs" {
+  let src =
+    #|---
+    #|title: Staged rollout flow and latency metrics
+    #|date: 2026-06-15
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|depends-on: ["000001"]
+    #|supersedes: ["000002"]
+    #|---
+    #|## Status
+    #|Proposed.
+    #|
+    #|## Context
+    #|Baseline measurements referencing [[000001]] and [[000003]].
+    #|
+    #|```ev-metrics
+    #|title: Compile Stage Latency
+    #|unit: ms
+    #|breakdown:
+    #|  - label: Parse
+    #|    value: 120.5
+    #|    tone: accent
+    #|  - label: Validate
+    #|    value: 85.25
+    #|    tone: ok
+    #|  - label: Render
+    #|    value: 250.25
+    #|    tone: warn
+    #|bars:
+    #|  - label: Median
+    #|    value: 180
+    #|    tone: ok
+    #|  - label: p95 Range
+    #|    min: 240
+    #|    max: 456
+    #|    note: Warm cache
+    #|    tone: accent
+    #|threshold:
+    #|  value: 10000
+    #|  label: Hard SLA
+    #|```
+    #|
+    #|## Decision
+    #|Adopt a gated migration across dual lanes.
+    #|
+    #|```ev-flow
+    #|title: Migration Plan
+    #|lanes:
+    #|  - id: cli
+    #|    label: CLI Host
+    #|  - id: wasm
+    #|    label: WASM Core
+    #|steps:
+    #|  - id: start
+    #|    label: Shadow Build
+    #|    lane: cli
+    #|    kind: start
+    #|    zone: reversible
+    #|  - id: parity
+    #|    label: Dual-Host Check
+    #|    lane: wasm
+    #|    kind: step
+    #|    zone: reversible
+    #|    note: Byte SHA-256
+    #|  - id: gate1
+    #|    label: Cutover Gate
+    #|    lane: cli
+    #|    kind: gate
+    #|    zone: gate
+    #|  - id: prod
+    #|    label: Drop Legacy
+    #|    lane: wasm
+    #|    kind: end
+    #|    zone: irreversible
+    #|edges:
+    #|  - from: start
+    #|    to: parity
+    #|    label: verify
+    #|  - from: parity
+    #|    to: gate1
+    #|  - from: gate1
+    #|    to: prod
+    #|    label: approved
+    #|```
+    #|
+    #|## Consequences
+    #|No runtime JS required.
+  let collapsed = match @compiler.compile(src, @ir.RenderOptions::default()) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  assert_true(contains_str(collapsed, "<html lang=\"en\">"))
+  assert_eq(find_duplicate_html_id(collapsed), None)
+  let body = extract_body(collapsed)
+  assert_false(contains_str(body, "ev-console-expanded"))
+  // Header telemetry includes Flows and Metrics counters.
+  assert_true(contains_str(body, "Flows: <strong>1</strong>"))
+  assert_true(contains_str(body, "Metrics: <strong>1</strong>"))
+  // Lens 2 (Alternatives) omitted when neither ev-compare nor Alternatives H2 exists.
+  assert_false(contains_str(body, "id=\"ev-lens-2\""))
+  assert_true(contains_str(body, "id=\"ev-lens-1\""))
+  assert_true(contains_str(body, "id=\"ev-lens-3\""))
+  assert_true(contains_str(body, "id=\"ev-lens-4\""))
+  assert_true(contains_str(body, "id=\"ev-lens-5\""))
+  // ev-flow renders once in Lens 1 and once in Lens 5 Archive with distinct IDs.
+  assert_eq(count_substr(body, "<svg class=\"ev-flow-svg\""), 2)
+  assert_true(contains_str(body, "ev-flow-lanes"))
+  assert_true(contains_str(body, "ev-flow-zones"))
+  assert_true(contains_str(body, "ev-flow-zone-reversible"))
+  assert_true(contains_str(body, "ev-flow-zone-gate"))
+  assert_true(contains_str(body, "ev-flow-zone-irreversible"))
+  assert_true(contains_str(body, "ev-flow-box-gate"))
+  // ev-metrics renders once in Lens 4 and once in Lens 5 Archive.
+  assert_eq(
+    count_substr(body, "<svg class=\"ev-metrics-svg ev-metrics-breakdown-svg\""),
+    2,
+  )
+  assert_eq(
+    count_substr(body, "<svg class=\"ev-metrics-svg ev-metrics-bars-svg\""),
+    2,
+  )
+  assert_true(contains_str(body, "ev-metric-bar-range"))
+  assert_true(contains_str(body, "ev-metric-threshold-clamped"))
+  assert_true(contains_str(body, "ev-metric-break"))
+  assert_true(contains_str(body, "limit -&gt;"))
+  // Auto-generated dependency graph SVG renders once in Lens 5.
+  assert_eq(count_substr(body, "<svg class=\"ev-dep-svg\""), 1)
+
+  let expanded = match @compiler.compile(src, { expand_all: true, }) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  assert_true(contains_str(expanded, "ev-console ev-console-expanded"))
+  assert_eq(count_substr(expanded, "<details class=\"ev-section\" open>"), 4)
+  assert_eq(find_duplicate_html_id(expanded), None)
+}
+
+///|
+test "compile extracts Japanese bold-lead slots, deduplicates unknowns, and nests GFM tables in lists" {
+  let src =
+    #|---
+    #|title: 日本語スロット抽出と箇条書き内テーブルの統合テスト
+    #|date: 2026-06-15
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|depends-on: ["000001"]
+    #|---
+    #|## Status
+    #|Proposed.
+    #|
+    #|## Context
+    #|- **計測サマリ：** 以下の表を参照。
+    #|
+    #|  | 項目 | 値 |
+    #|  | --- | --- |
+    #|  | 変換時間 | 120 ms |
+    #|  | バイナリ | 180 KiB |
+    #|
+    #|- **確かめていないこと。** 巨大文書でのメモリ上限。
+    #|- **懸念点：** 許可リスト外のキーは未確認件数に含めない。
+    #|
+    #|## Decision
+    #|明示許可リストのみでスロットを抽出する。
+    #|
+    #|```ev-compare
+    #|options:
+    #|  a: 厳格許可リスト
+    #|  b: 自由文推測
+    #|criteria:
+    #|  - 決定論: [高, 低]
+    #|  - 監査性: [高, 低]
+    #|verdict: a
+    #|```
+    #|
+    #|## Consequences
+    #|- **得るもの：** 認識的ドリフトのない 4 象限ボード。
+    #|- **失うもの：** 許可リスト外の表記は原文のみに表示される。
+    #|- **引き受けるリスク：** 日本語見出しの語彙拡張は新 ADR が必要。
+    #|- **確かめていないこと。** 巨大文書でのメモリ上限。
+    #|  - 巨大文書でのメモリ上限。
+    #|  - 印刷時の長表折り返し挙動。
+    #|- **今後の検証ゲート：** 1000 件コーパスでの変換時間を計測する。
+  let html = match @compiler.compile(src, @ir.RenderOptions::default()) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  assert_true(contains_str(html, "<html lang=\"ja\">"))
+  assert_eq(find_duplicate_html_id(html), None)
+  let body = extract_body(html)
+  // Nested GFM table rendered as <table> inside list item, never flattened to raw pipe text.
+  assert_true(contains_str(body, "<table class=\"ev-md-table\">"))
+  assert_true(contains_str(body, "<td>120 ms</td>"))
+  assert_false(contains_str(body, "| --- |"))
+  // Bold-lead 2-column list and spotlight checkbox toggle rendered.
+  assert_true(contains_str(body, "ev-lead-list"))
+  assert_true(contains_str(body, "id=\"ev-spotlight-unknowns\""))
+  // Exact 2 unique unknowns (duplicate inline/nested item collapsed; non-allowlisted key excluded).
+  assert_true(contains_str(body, "ev-unknowns-active"))
+  assert_true(contains_str(body, "<span class=\"ev-count-badge\">2</span>"))
+  // All 4 tradeoff quadrants populated from bold-lead items.
+  let gains = match extract_between(body, "ev-quad-gains", "ev-quad-losses") {
+    Some(s) => s
+    None => fail("missing ev-quad-gains")
+  }
+  assert_true(
+    contains_str(gains, "認識的ドリフトのない 4 象限ボード。"),
+  )
+  let losses = match extract_between(body, "ev-quad-losses", "ev-quad-risks") {
+    Some(s) => s
+    None => fail("missing ev-quad-losses")
+  }
+  assert_true(
+    contains_str(
+      losses, "許可リスト外の表記は原文のみに表示される。",
+    ),
+  )
+  let risks = match extract_between(body, "ev-quad-risks", "ev-quad-unknowns") {
+    Some(s) => s
+    None => fail("missing ev-quad-risks")
+  }
+  assert_true(
+    contains_str(
+      risks, "日本語見出しの語彙拡張は新 ADR が必要。",
+    ),
+  )
+  assert_true(contains_str(body, "ev-revisit-card"))
+  assert_true(
+    contains_str(
+      body, "1000 件コーパスでの変換時間を計測する。",
+    ),
+  )
+  // Bold-lead Losses feeds has_cons_tradeoffs, suppressing uncritical verdict audit notice.
+  assert_false(contains_str(body, "ev-audit-notice"))
+  // Non-allowlisted bold lead must not appear inside the TL;DR Unknowns card.
+  let unknowns_card = match
+    extract_between(body, "ev-unknowns-active", "ev-verdict-card") {
+    Some(s) => s
+    None => fail("missing ev-unknowns-active card")
+  }
+  assert_false(
+    contains_str(
+      unknowns_card, "許可リスト外のキーは未確認件数に含めない。",
+    ),
+  )
 }

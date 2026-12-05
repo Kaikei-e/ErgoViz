@@ -217,6 +217,204 @@ pub fn TreeBlock::is_flat_list(self : TreeBlock) -> Bool {
 }
 
 ///|
+/// Semantic node role for a step inside an `ev-flow` diagram.
+#derive(Eq, Debug)
+pub(all) enum FlowStepKind {
+  Step
+  Gate
+  Start
+  End
+}
+
+///|
+/// Returns the canonical lowercase token for a `FlowStepKind`.
+pub fn FlowStepKind::as_str(self : FlowStepKind) -> String {
+  match self {
+    Step => "step"
+    Gate => "gate"
+    Start => "start"
+    End => "end"
+  }
+}
+
+///|
+/// Parses a strict lowercase `ev-flow` step kind token.
+pub fn FlowStepKind::parse(raw : String) -> FlowStepKind? {
+  match raw {
+    "step" => Some(Step)
+    "gate" => Some(Gate)
+    "start" => Some(Start)
+    "end" => Some(End)
+    _ => None
+  }
+}
+
+///|
+/// Reversibility or control zone classification for an `ev-flow` step.
+#derive(Eq, Debug)
+pub(all) enum FlowZone {
+  Reversible
+  Gate
+  Irreversible
+  Neutral
+}
+
+///|
+/// Returns the canonical lowercase token for a `FlowZone`.
+pub fn FlowZone::as_str(self : FlowZone) -> String {
+  match self {
+    Reversible => "reversible"
+    Gate => "gate"
+    Irreversible => "irreversible"
+    Neutral => "neutral"
+  }
+}
+
+///|
+/// Parses a strict lowercase `ev-flow` zone token.
+pub fn FlowZone::parse(raw : String) -> FlowZone? {
+  match raw {
+    "reversible" => Some(Reversible)
+    "gate" => Some(Gate)
+    "irreversible" => Some(Irreversible)
+    "neutral" => Some(Neutral)
+    _ => None
+  }
+}
+
+///|
+/// Named swimlane definition inside an `ev-flow` block.
+#derive(Eq, Debug)
+pub(all) struct FlowLane {
+  id : String
+  label : String
+}
+
+///|
+/// Single stage or decision gate node inside an `ev-flow` block.
+#derive(Eq, Debug)
+pub(all) struct FlowStep {
+  id : String
+  label : String
+  lane : String?
+  note : String?
+  kind : FlowStepKind
+  zone : FlowZone
+}
+
+///|
+/// Directed transition edge between two declared steps in an `ev-flow` block.
+#derive(Eq, Debug)
+pub(all) struct FlowEdge {
+  from : String
+  to : String
+  label : String?
+}
+
+///|
+/// Validated `ev-flow` staged transition and swimlane diagram block.
+#derive(Eq, Debug)
+pub(all) struct FlowBlock {
+  title : String
+  lanes : Array[FlowLane]
+  steps : Array[FlowStep]
+  edges : Array[FlowEdge]
+  span : Span
+}
+
+///|
+/// Semantic visual tone for `ev-metrics` breakdown segments and bars.
+#derive(Eq, Debug)
+pub(all) enum MetricTone {
+  Ok
+  Warn
+  Danger
+  Accent
+  Neutral
+}
+
+///|
+/// Returns the canonical lowercase token for a `MetricTone`.
+pub fn MetricTone::as_str(self : MetricTone) -> String {
+  match self {
+    Ok => "ok"
+    Warn => "warn"
+    Danger => "danger"
+    Accent => "accent"
+    Neutral => "neutral"
+  }
+}
+
+///|
+/// Parses a strict lowercase `ev-metrics` tone token.
+pub fn MetricTone::parse(raw : String) -> MetricTone? {
+  match raw {
+    "ok" => Some(Ok)
+    "warn" => Some(Warn)
+    "danger" => Some(Danger)
+    "accent" => Some(Accent)
+    "neutral" => Some(Neutral)
+    _ => None
+  }
+}
+
+///|
+/// Single segment in an `ev-metrics` stacked breakdown bar stored in fixed-point
+/// milli-units (`value * 1000`) while preserving its raw decimal text.
+#derive(Eq, Debug)
+pub(all) struct BreakdownItem {
+  label : String
+  value_milli : Int64
+  raw_value : String
+  tone : MetricTone
+}
+
+///|
+/// Point or interval measurement for an `ev-metrics` bar in fixed-point
+/// milli-units (`Int64`) alongside original source decimal strings.
+#derive(Eq, Debug)
+pub(all) enum MetricBarValue {
+  Single(value_milli~ : Int64, raw~ : String)
+  Range(
+    min_milli~ : Int64,
+    max_milli~ : Int64,
+    raw_min~ : String,
+    raw_max~ : String,
+  )
+}
+
+///|
+/// Single labeled bar entry in an `ev-metrics` chart.
+#derive(Eq, Debug)
+pub(all) struct MetricBarItem {
+  label : String
+  value : MetricBarValue
+  note : String?
+  tone : MetricTone
+}
+
+///|
+/// Optional threshold reference line marker for an `ev-metrics` chart.
+#derive(Eq, Debug)
+pub(all) struct MetricThreshold {
+  value_milli : Int64
+  raw_value : String
+  label : String?
+}
+
+///|
+/// Validated `ev-metrics` stacked breakdown and bar chart block.
+#derive(Eq, Debug)
+pub(all) struct MetricsBlock {
+  title : String
+  unit : String?
+  breakdown : Array[BreakdownItem]
+  bars : Array[MetricBarItem]
+  threshold : MetricThreshold?
+  span : Span
+}
+
+///|
 /// Inline Markdown and DocDag reference elements.
 #derive(Eq, Debug)
 pub(all) enum Inline {
@@ -230,8 +428,8 @@ pub(all) enum Inline {
 
 ///|
 /// Single item inside a bullet or ordered list, holding inline content and any
-/// nested child blocks (sub-lists, code fences, `ev-*` blocks, or continuation
-/// paragraphs).
+/// nested child blocks (sub-lists, tables, code fences, `ev-*` blocks, or
+/// continuation paragraphs).
 #derive(Eq, Debug)
 pub(all) struct ListItem {
   inlines : Array[Inline]
@@ -256,6 +454,8 @@ pub(all) enum Block {
   Table(headers~ : Array[Array[Inline]], rows~ : Array[Array[Array[Inline]]])
   Compare(CompareBlock)
   Tree(TreeBlock)
+  Flow(FlowBlock)
+  Metrics(MetricsBlock)
 }
 
 ///|
@@ -266,6 +466,9 @@ pub(all) enum SectionKind {
   Context
   Decision
   Consequences
+  Evidence
+  Alternatives
+  Related
   Other(String)
 }
 
@@ -318,10 +521,14 @@ pub(all) struct DocumentIR {
   sections : Array[Section]
   compares : Array[CompareBlock]
   trees : Array[TreeBlock]
+  flows : Array[FlowBlock]
+  metrics : Array[MetricsBlock]
   unknowns : Array[Block]
   unknown_items : Array[String]
   revisit_thresholds : Array[Block]
+  pros : Array[Block]
   cons_tradeoffs : Array[Block]
+  risks : Array[Block]
   adr_refs : Array[String]
   audit : AuditSummary
 }
