@@ -16,7 +16,7 @@ argument-hint: "<feature-description> [--pkg=<package>]"
 
 テストは外側から書く: **受け入れ → 境界契約 → 単体**。これは*書く順序*であり、数はピラミッドに従う（受け入れは少なく、単体は多く）。`$ARGUMENTS` は機能説明。`--pkg=` で対象パッケージを固定する。
 
-リポジトリルートに `moon.mod.json` が存在する場合に `moon` ツールチェーンで MoonBit テストを実行する（`moon.mod.json` がまだ無い間のハーネス・スクリプト変更は `python3 -m pytest -q tests` と `./scripts/lint/run.sh repo` で検証する）。
+リポジトリルートに `moon.mod` または `moon.mod.json` が存在する場合に `moon` ツールチェーンで MoonBit テストを実行する（ルートマニフェストが無い間のハーネス・スクリプト変更は `python3 -m pytest -q tests` と `./scripts/lint/run.sh repo` で検証する）。
 
 **コミット粒度:** 実装中はステップ単位で commit しない。TDD の例外として
 **RED と GREEN だけは別 commit** にする。RED commit は失敗するテスト一式（Phase 0〜2）、
@@ -53,7 +53,7 @@ ErgoViz で「契約」と呼べるのは、パッケージ外やリポジトリ
 
 | 触れるもの | 契約の置き場所 | 確認コマンド |
 |---|---|---|
-| 公開 API シグネチャ・データ形式 | `<pkg>/*_test.mbt`, `moon.pkg.json` | `moon check && moon test -p <package>` |
+| 公開 API シグネチャ・データ形式 | `<pkg>/*_test.mbt`, `moon.pkg` / `moon.pkg.json` | `moon check && moon test -p <package>` |
 | ハーネス・ガード・フック仕様 | `scripts/harness/`, `tests/test_*.py` | `python3 -m pytest -q tests` |
 | CI ワークフロー・ルール | `.github/workflows/`, `.claude/rules/` | `./scripts/lint/run.sh workflow-safety` |
 | 設計決定・ADR グラフ | `docs/ADR/`, `docdag.yaml` | 実装を止めて `grill-with-docs` で照合。変更するなら `ergoviz-adr-writer` |
@@ -90,7 +90,7 @@ ErgoViz で「契約」と呼べるのは、パッケージ外やリポジトリ
 CI と同じゲートを、完了報告の前にローカルで通す。
 
 ```bash
-# MoonBit コードが存在する場合（moon.mod.json が無い間は ./scripts/lint/run.sh moonbit が no-op 通過）
+# MoonBit コードが存在する場合（moon.mod / moon.mod.json が無い間は ./scripts/lint/run.sh moonbit が no-op 通過）
 moon fmt --check
 moon check
 moon test

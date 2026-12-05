@@ -1,0 +1,52 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "kaikei-e/ergoviz/markdown"
+
+import {
+  "kaikei-e/ergoviz/ir",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn parse_inlines(String, line? : Int32, base_col? : Int32) -> (Array[@ir.Inline], Array[String], Array[InvalidAdrRef])
+
+pub fn parse_markdown(String, base_line? : Int32) -> ParsedMarkdown
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct InvalidAdrRef {
+  raw : String
+  span : @ir.Span
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ParsedMarkdown {
+  blocks : Array[RawBlock]
+  adr_refs : Array[String]
+  invalid_adr_refs : Array[InvalidAdrRef]
+  unclosed_fence : @ir.Span?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RawBlock {
+  Heading(level~ : Int32, text~ : Array[@ir.Inline], raw_text~ : String, span~ : @ir.Span)
+  Paragraph(inlines~ : Array[@ir.Inline], span~ : @ir.Span)
+  BulletList(items~ : Array[RawListItem], span~ : @ir.Span)
+  OrderedList(items~ : Array[RawListItem], span~ : @ir.Span)
+  CodeBlock(lang~ : String, code~ : String, span~ : @ir.Span)
+  EvCompareRaw(body~ : String, content_span~ : @ir.Span, fence_span~ : @ir.Span)
+  EvTreeRaw(body~ : String, content_span~ : @ir.Span, fence_span~ : @ir.Span)
+  Table(headers~ : Array[Array[@ir.Inline]], rows~ : Array[Array[Array[@ir.Inline]]], span~ : @ir.Span)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RawListItem {
+  inlines : Array[@ir.Inline]
+  children : Array[RawBlock]
+  span : @ir.Span
+}
+
+// Type aliases
+
+// Traits

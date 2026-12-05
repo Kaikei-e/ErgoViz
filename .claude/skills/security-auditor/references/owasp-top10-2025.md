@@ -93,12 +93,12 @@ V14 Configuration, V50 Web Frontend Security
 ### Review signals
 ```bash
 # バージョン固定状況
-cat go.sum package.json moon.mod.json uv.lock 2>/dev/null | head
+cat go.sum package.json moon.mod moon.mod.json uv.lock 2>/dev/null | head
 grep -rn "latest\|master\|main" --include='Dockerfile' --include='*.yaml' | head
 # CI actions が SHA pin か
 grep -rn "uses:" .github/ | grep -v "@[a-f0-9]\{40\}"
 ```
-- **MoonBit / WebAssembly 補足:** `moon.mod.json` の外部依存や Wasm ホスト側にバンドルする JS/npm 依存のバージョン固定・出所を確認する。
+- **MoonBit / WebAssembly 補足:** `moon.mod` / `moon.mod.json` の外部依存や Wasm ホスト側にバンドルする JS/npm 依存のバージョン固定・出所を確認する。
 
 ### CWE
 CWE-1357, CWE-494, CWE-829, CWE-1104

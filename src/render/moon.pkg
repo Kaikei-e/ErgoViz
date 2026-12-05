@@ -1,0 +1,11 @@
+import {
+  "kaikei-e/ergoviz/ir",
+  "kaikei-e/ergoviz/crypto",
+  "kaikei-e/ergoviz/layout",
+}
+
+import {
+  "kaikei-e/ergoviz/ir",
+  "kaikei-e/ergoviz/crypto",
+  "kaikei-e/ergoviz/layout",
+} for "test"

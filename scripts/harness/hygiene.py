@@ -1,4 +1,4 @@
-"""Worktree hygiene scanner: 0-byte truncations, stray native binaries, and docs/internal/ guard."""
+"""Worktree hygiene scanner: 0-byte truncations, stray native/WebAssembly binaries, and docs/internal/ guard."""
 
 from __future__ import annotations
 
@@ -29,6 +29,13 @@ MACHO_MAGICS: frozenset[bytes] = frozenset(
         b"\xbe\xba\xfe\xca",
     }
 )
+WASM_MAGIC: bytes = b"\x00asm"
+
+
+@dataclass(frozen=True)
+class HygieneAllowlist:
+    untracked_empty: tuple[re.Pattern[str], ...]
+    wasm_binary: tuple[re.Pattern[str], ...]
 
 
 @dataclass(frozen=True)
@@ -73,7 +80,31 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(parts))
 
 
-def _load_allowlist(repo_root: Path, explicit: Path | None) -> list[re.Pattern[str]]:
+def _parse_glob_section(
+    data: dict[str, object],
+    section_name: str,
+    path: Path,
+    *,
+    required: bool,
+) -> list[str]:
+    if section_name not in data:
+        if required:
+            raise ValueError(
+                f"allowlist {path} must define [{section_name}].globs as non-empty strings"
+            )
+        return []
+    section = data.get(section_name)
+    raw_globs = section.get("globs") if isinstance(section, dict) else None
+    if not isinstance(raw_globs, list) or not all(
+        isinstance(g, str) and g.strip() for g in raw_globs
+    ):
+        raise ValueError(
+            f"allowlist {path} must define [{section_name}].globs as non-empty strings"
+        )
+    return list(raw_globs)
+
+
+def _load_allowlist(repo_root: Path, explicit: Path | None) -> HygieneAllowlist:
     path = explicit
     if path is None:
         candidate = repo_root / "scripts" / "lint" / "empty_file_allowlist.toml"
@@ -83,19 +114,18 @@ def _load_allowlist(repo_root: Path, explicit: Path | None) -> list[re.Pattern[s
         raise ValueError(f"allowlist file not found: {path}")
 
     if path is None:
-        globs = list(DEFAULT_EMPTY_GLOBS)
+        empty_globs = list(DEFAULT_EMPTY_GLOBS)
+        wasm_globs: list[str] = []
     else:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-        section = data.get("untracked_empty") if isinstance(data, dict) else None
-        raw_globs = section.get("globs") if isinstance(section, dict) else None
-        if not isinstance(raw_globs, list) or not all(
-            isinstance(g, str) and g.strip() for g in raw_globs
-        ):
-            raise ValueError(
-                f"allowlist {path} must define [untracked_empty].globs as non-empty strings"
-            )
-        globs = list(raw_globs)
-    return [_glob_to_regex(g) for g in globs]
+        if not isinstance(data, dict):
+            raise ValueError(f"allowlist {path} must be a TOML table")
+        empty_globs = _parse_glob_section(data, "untracked_empty", path, required=True)
+        wasm_globs = _parse_glob_section(data, "wasm_binary", path, required=False)
+    return HygieneAllowlist(
+        untracked_empty=tuple(_glob_to_regex(g) for g in empty_globs),
+        wasm_binary=tuple(_glob_to_regex(g) for g in wasm_globs),
+    )
 
 
 def _detect_native_binary(path: Path) -> str:
@@ -116,6 +146,8 @@ def _detect_native_binary(path: Path) -> str:
         return "Mach-O binary"
     if head[:2] == b"MZ" and path.suffix.lower() in (".exe", ".dll", ".pyd"):
         return "PE binary"
+    if head == WASM_MAGIC:
+        return "WebAssembly binary"
     return ""
 
 
@@ -153,7 +185,7 @@ def check_hygiene(
     if wt_check.returncode != 0 or wt_check.stdout.strip() != "true":
         raise RuntimeError(f"not inside a git worktree: {repo_root}")
 
-    allow_res = _load_allowlist(repo_root, allowlist)
+    allow_cfg = _load_allowlist(repo_root, allowlist)
 
     ls_res = run_cmd(["git", "-C", str(repo_root), "ls-files", "-s", "-z"], env=eff_env)
     if ls_res.returncode != 0:
@@ -221,7 +253,10 @@ def check_hygiene(
         )
 
     def matches_allow(rel_p: str) -> bool:
-        return any(rx.match(rel_p) for rx in allow_res)
+        return any(rx.match(rel_p) for rx in allow_cfg.untracked_empty)
+
+    def matches_wasm_allow(rel_p: str) -> bool:
+        return any(rx.match(rel_p) for rx in allow_cfg.wasm_binary)
 
     for code, bucket in (
         ("HYGIENE-ZERO-UNTRACKED", untracked),
@@ -244,17 +279,20 @@ def check_hygiene(
                     )
                 )
 
-    bin_candidates = sorted(set(untracked) | set(staged_am))
+    bin_candidates = sorted(set(tracked) | set(untracked) | set(staged_am))
     for rel in bin_candidates:
         kind = _detect_native_binary(repo_root / rel)
-        if kind:
-            findings.append(
-                HygieneFinding(
-                    "HYGIENE-BINARY",
-                    rel,
-                    f"unexpected {kind} artifact in worktree (remove or add build output dir to .gitignore)",
-                )
+        if not kind:
+            continue
+        if kind == "WebAssembly binary" and matches_wasm_allow(rel):
+            continue
+        findings.append(
+            HygieneFinding(
+                "HYGIENE-BINARY",
+                rel,
+                f"unexpected {kind} artifact in worktree (remove or add build output dir to .gitignore)",
             )
+        )
 
     return findings, HygieneStats(
         tracked=len(tracked),

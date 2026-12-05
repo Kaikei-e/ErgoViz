@@ -11,11 +11,11 @@ argument-hint: "<計画・設計の対象>"
 
 ## ワークフロー
 
-1. **タスク特定**: 影響するコンポーネント（`harness` / `docs` / `ci` / `tooling` / `repo-wide`、または実装パッケージ）、対象領域、調べるべき論点を 1 行で整理する。
+1. **タスク特定**: 影響するコンポーネント（`compiler` / `harness` / `docs` / `ci` / `tooling` / `repo-wide`、または実装パッケージ）、対象領域、調べるべき論点を 1 行で整理する。
 2. **運用規約・環境前提を当てる**:
    - `./CLAUDE.md` および `./AGENTS.md`（コマンド、Critical Rules、保護パス、共有ルール）
    - `docdag.yaml`（ADR スキーマ、必須セクション、許可語彙）
-   - MoonBit コードが存在する場合は `moon.mod.json` および該当パッケージの `moon.pkg.json`
+   - MoonBit コードが存在する場合は `moon.mod` / `moon.mod.json` および該当パッケージの `moon.pkg` / `moon.pkg.json`
    - **私的ドラフトの取り扱い**: `docs/internal/` は `.gitignore` された私的ドラフト置き場である。背景理解のために参照すること自体は可能だが、**追跡対象ファイル・コミットメッセージ・PR 本文へ一切コピー・引用・要約してはならない**。
 3. **ADR グラフを問い合わせる**（`docs/ADR/` を生走査せず `docdag` を使う）:
    ```bash

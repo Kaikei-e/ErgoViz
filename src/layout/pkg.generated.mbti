@@ -1,0 +1,71 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "kaikei-e/ergoviz/layout"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn char_display_width(Char) -> Int32
+
+pub fn default_compact_limits() -> CompactLimits
+
+pub fn estimate_text_units(String) -> Int32
+
+pub fn is_compact_tree(LayoutInputNode, limits? : CompactLimits) -> Bool
+
+pub fn layout_compact_tree(LayoutInputNode) -> TreeLayout
+
+pub fn tree_max_depth(LayoutInputNode) -> Int32
+
+pub fn tree_node_count(LayoutInputNode) -> Int32
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct BoxRect {
+  id : Int32
+  label : String
+  note : String?
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+  depth : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CompactLimits {
+  max_nodes : Int32
+  max_depth : Int32
+  max_label_units : Int32
+  max_note_units : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ConnectorSegment {
+  x1 : Int32
+  y1 : Int32
+  x2 : Int32
+  y2 : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutInputNode {
+  label : String
+  note : String?
+  children : Array[LayoutInputNode]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TreeLayout {
+  width : Int32
+  height : Int32
+  boxes : Array[BoxRect]
+  connectors : Array[ConnectorSegment]
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,8 @@
+// Pure MoonBit ADR-focused limited Markdown parser (zero external deps).
+import {
+  "kaikei-e/ergoviz/ir",
+}
+
+import {
+  "kaikei-e/ergoviz/ir",
+} for "test"

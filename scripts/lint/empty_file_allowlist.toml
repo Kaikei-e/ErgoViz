@@ -5,3 +5,7 @@ globs = [
   "**/.gitkeep",
   "**/py.typed",
 ]
+
+# Intentional WebAssembly binary fixtures allowed by `ergoviz-harness hygiene`.
+[wasm_binary]
+globs = []

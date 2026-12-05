@@ -36,6 +36,7 @@ from .guards import (
     evaluate_adr_read,
 )
 from .lint_changed import check_changed
+from .lint_runner import has_moonbit_module
 from .preflight import run as run_preflight
 from .selfcheck import run as run_selfcheck_cli
 
@@ -294,7 +295,7 @@ def _handle_post_edit(
 
     cwd = payload_cwd(payload) or os.getcwd()
     repo_root = resolve_repo_root(cwd, env=env)
-    if (repo_root / "moon.mod.json").is_file() and shutil.which("moon", path=env.get("PATH", "")):
+    if has_moonbit_module(repo_root) and shutil.which("moon", path=env.get("PATH", "")):
         if any(Path(p).suffix == ".mbt" for p in paths):
             run_cmd(["moon", "fmt"], cwd=repo_root, env=env)
     return _emit(stdout, {})

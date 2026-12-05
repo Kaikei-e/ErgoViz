@@ -397,12 +397,53 @@ def test_cli_help_and_lint_list() -> None:
 
 def test_lint_moonbit_is_noop_without_moon_mod_json(tmp_path: Path) -> None:
     repo = _init_temp_repo(tmp_path)
+    fake_bin = tmp_path / "bin"
+    moon_log = tmp_path / "moon.log"
+    _install_fake_moon(fake_bin, rc=0, log_file=moon_log)
+    env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
     out = io.StringIO()
     err = io.StringIO()
-    rc = lint_runner.run(["moonbit"], stdout=out, stderr=err, cwd=str(repo))
+    rc = lint_runner.run(["moonbit"], stdout=out, stderr=err, cwd=str(repo), env=env)
     assert rc == 0
     assert out.getvalue() == ""
     assert err.getvalue() == ""
+    assert not moon_log.exists()
+
+
+@pytest.mark.parametrize(
+    ("manifest_name", "content"),
+    [
+        ("moon.mod", 'name = "ergoviz"\n'),
+        ("moon.mod.json", '{"name": "ergoviz"}\n'),
+    ],
+)
+def test_lint_moonbit_activates_with_moon_mod_manifest(
+    tmp_path: Path, manifest_name: str, content: str
+) -> None:
+    repo = _init_temp_repo(tmp_path)
+    (repo / manifest_name).write_text(content, encoding="utf-8")
+    fake_bin = tmp_path / "bin"
+    moon_log = tmp_path / "moon.log"
+    _install_fake_moon(fake_bin, rc=0, log_file=moon_log)
+    env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+
+    out = io.StringIO()
+    err = io.StringIO()
+    rc = lint_runner.run(["moonbit"], stdout=out, stderr=err, cwd=str(repo), env=env)
+    assert rc == 0
+    assert moon_log.read_text(encoding="utf-8").splitlines() == [
+        "fmt --check",
+        "check",
+        "test",
+    ]
+    assert "==> [moonbit] moon fmt --check" in out.getvalue()
+    assert "==> [moonbit] moon check" in out.getvalue()
+    assert "==> [moonbit] moon test" in out.getvalue()
+
+    fail_bin = tmp_path / "fail_bin"
+    _install_fake_moon(fail_bin, rc=1)
+    fail_env = {"PATH": f"{fail_bin}:{os.environ.get('PATH', '')}"}
+    assert lint_runner.run(["moonbit"], stdout=io.StringIO(), stderr=io.StringIO(), cwd=str(repo), env=fail_env) == 1
 
 
 # ── Guard: Protected Paths ───────────────────────────────────────────────────
@@ -422,6 +463,33 @@ def test_guard_protected_blocks_secrets_env_keys_and_git(tmp_path: Path) -> None
     assert guards.check_protected_path(".env.template", str(tmp_path)) == ""
     assert guards.check_protected_path(".env.sample", str(tmp_path)) == ""
     assert guards.check_protected_path("src/main.mbt", str(tmp_path)) == ""
+
+
+def test_guard_protected_case_insensitive(tmp_path: Path) -> None:
+    for blocked in (
+        ".Env",
+        ".ENV.local",
+        "LOCAL.ENV",
+        "cert.PEM",
+        "priv.KEY",
+        ".GIT",
+        ".GIT/config",
+        "sub/.Git/HEAD",
+        "Secrets/token.txt",
+        "nested/SECRETS/api.json",
+    ):
+        assert guards.check_protected_path(blocked, str(tmp_path)) != "", (
+            f"expected {blocked!r} to be blocked"
+        )
+
+    for allowed in (
+        ".ENV.EXAMPLE",
+        ".Env.Template",
+        ".env.SAMPLE",
+    ):
+        assert guards.check_protected_path(allowed, str(tmp_path)) == "", (
+            f"expected {allowed!r} to be exempt"
+        )
 
 
 def test_guard_protected_blocks_symlink_to_env(tmp_path: Path) -> None:
@@ -652,6 +720,173 @@ def test_preflight_exempt_paths(rel_path: str) -> None:
 )
 def test_preflight_test_paths(rel_path: str) -> None:
     assert preflight.is_test_relpath(rel_path)
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "expected_scope"),
+    [
+        ("moon.mod", "compiler"),
+        ("moon.mod.json", "compiler"),
+        ("moon.pkg", "compiler"),
+        ("moon.pkg.json", "compiler"),
+        ("src/moon.pkg", "compiler"),
+        ("src/ir/moon.pkg", "compiler"),
+        ("src/ir/moon.pkg.json", "compiler"),
+        ("pkg/sub/moon.pkg", "compiler"),
+        ("pkg/sub/moon.pkg.json", "compiler"),
+        ("src/ir/foo.mbt", "compiler"),
+        ("foo.mbt", "compiler"),
+        ("src/data/table.json", "compiler"),
+        ("src", "compiler"),
+        ("hosts/js/ergoviz-wasm.mjs", "compiler"),
+        ("hosts/wasmtime/runner.wat", "compiler"),
+        ("hosts", "compiler"),
+        ("docs/ADR/000001.md", "docs"),
+        (".github/workflows/ci.yml", "ci"),
+        (".claude/settings.json", "harness"),
+        (".agents/hooks.json", "harness"),
+        (".codex/hooks.json", "harness"),
+        ("scripts/harness/preflight.py", "harness"),
+        ("scripts/lint/run.sh", "tooling"),
+        ("Makefile", "repo-wide"),
+    ],
+)
+def test_preflight_derive_scope_from_relpath(rel_path: str, expected_scope: str) -> None:
+    assert preflight.derive_scope_from_relpath(rel_path) == expected_scope
+
+
+def test_preflight_blocks_compiler_paths_and_matches_compiler_binding_adr(tmp_path: Path) -> None:
+    repo = _init_temp_repo(tmp_path)
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir(parents=True, exist_ok=True)
+    docdag_script = fake_bin / "docdag"
+    docdag_script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "cmd = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+        "if cmd == 'validate':\n"
+        "    print('OK: 1 docs, 0 typed edges, no cycles')\n"
+        "    sys.exit(0)\n"
+        "if cmd == 'query':\n"
+        "    print(json.dumps([{'id': '000003', 'title': 'Compiler ABI', 'status': 'accepted', "
+        "'path': 'docs/ADR/000003.md', 'fields': {'affected_components': ['compiler']}}]))\n"
+        "    sys.exit(0)\n"
+        "sys.exit(0)\n",
+        encoding="utf-8",
+    )
+    docdag_script.chmod(0o755)
+    env = {
+        "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+        "HOME": str(tmp_path),
+        "ERGOVIZ_ADR_PREFLIGHT_STATE_DIR": str(tmp_path / "state"),
+    }
+
+    for target in (
+        "moon.mod",
+        "src/ir/moon.pkg",
+        "src/ir/foo.mbt",
+        "hosts/js/ergoviz-wasm.mjs",
+        "hosts/wasmtime/runner.wat",
+    ):
+        payload = json.dumps(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": "s-compiler",
+                "cwd": str(repo),
+                "tool_name": "Write",
+                "tool_input": {"file_path": target},
+            }
+        )
+        err = io.StringIO()
+        rc = preflight.run(
+            ["--hook"],
+            stdin=io.StringIO(payload),
+            stdout=io.StringIO(),
+            stderr=err,
+            cwd=str(repo),
+            env=env,
+            anchor_dir=repo,
+        )
+        assert rc == 2, f"expected {target} to require an ADR"
+        assert "affected component(s): compiler" in err.getvalue()
+        assert "[000003]" in err.getvalue()
+
+    # MoonBit tests remain test-exempt even though their derived scope is compiler
+    for test_target in ("src/ir/foo_test.mbt", "src/ir/foo_wbtest.mbt"):
+        test_payload = json.dumps(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": "s-compiler",
+                "cwd": str(repo),
+                "tool_name": "Write",
+                "tool_input": {"file_path": test_target},
+            }
+        )
+        assert (
+            preflight.run(
+                ["--hook"],
+                stdin=io.StringIO(test_payload),
+                stdout=io.StringIO(),
+                stderr=io.StringIO(),
+                cwd=str(repo),
+                env=env,
+                anchor_dir=repo,
+            )
+            == 0
+        )
+
+
+def test_preflight_blocks_file_symlink_from_exempt_dir_to_production(tmp_path: Path) -> None:
+    repo = _init_temp_repo(tmp_path)
+    (repo / "src" / "compiler").mkdir(parents=True)
+    prod_file = repo / "src" / "compiler" / "compiler.mbt"
+    prod_file.write_text("pub fn compile() -> Unit { () }\n", encoding="utf-8")
+    _git(repo, "add", "src/compiler/compiler.mbt")
+    _git(repo, "commit", "-m", "add compiler.mbt")
+
+    # Existing file symlink in exempt docs/ pointing to production file must not bypass preflight
+    alias = repo / "docs" / "alias.mbt"
+    alias.symlink_to("../src/compiler/compiler.mbt")
+
+    # Dangling file symlink in exempt docs/ pointing to a non-existent production target
+    dangling = repo / "docs" / "dangling.mbt"
+    dangling.symlink_to("../src/compiler/new_file.mbt")
+
+    fake_bin = tmp_path / "bin"
+    _install_fake_docdag(fake_bin, validate_rc=0)
+    env = {
+        "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+        "HOME": str(tmp_path),
+        "ERGOVIZ_ADR_PREFLIGHT_STATE_DIR": str(tmp_path / "state"),
+    }
+
+    for link_rel, expected_real in (
+        ("docs/alias.mbt", "src/compiler/compiler.mbt"),
+        ("docs/dangling.mbt", "src/compiler/new_file.mbt"),
+    ):
+        payload = json.dumps(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": "s-symlink",
+                "cwd": str(repo),
+                "tool_name": "Edit",
+                "tool_input": {"file_path": link_rel},
+            }
+        )
+        err = io.StringIO()
+        rc = preflight.run(
+            ["--hook"],
+            stdin=io.StringIO(payload),
+            stdout=io.StringIO(),
+            stderr=err,
+            cwd=str(repo),
+            env=env,
+            anchor_dir=repo,
+        )
+        assert rc == 2, f"expected symlink {link_rel} -> {expected_real} to be blocked"
+        assert "ADR PREFLIGHT BLOCKED" in err.getvalue()
+        assert expected_real in err.getvalue()
+        assert "affected component(s): compiler" in err.getvalue()
 
 
 def test_preflight_blocks_prod_without_adr_and_unlocks_with_draft(tmp_path: Path) -> None:
@@ -896,6 +1131,112 @@ def test_hygiene_detects_zero_byte_binary_and_internal_violations(tmp_path: Path
     assert "HYGIENE-INTERNAL-UNIGNORED" in codes2
 
 
+def test_hygiene_detects_wasm_binary_and_honors_allowlist(tmp_path: Path) -> None:
+    repo = _init_temp_repo(tmp_path)
+    (repo / ".gitignore").write_text("docs/internal/\n/.mcp.json\ntarget/\n", encoding="utf-8")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-m", "ignore target")
+
+    # Ignored build artifacts do not fail hygiene
+    (repo / "target").mkdir()
+    (repo / "target" / "app.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    clean_findings, _ = hygiene.check_hygiene(repo)
+    assert clean_findings == []
+
+    # Untracked and staged WebAssembly binaries outside ignored dirs fail hygiene
+    (repo / "stray.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    (repo / "fixtures").mkdir()
+    (repo / "fixtures" / "sample.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    (repo / "staged_blob").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    _git(repo, "add", "staged_blob")
+
+    findings, _ = hygiene.check_hygiene(repo)
+    wasm_findings = [f for f in findings if f.code == "HYGIENE-BINARY"]
+    assert {f.path for f in wasm_findings} == {"stray.wasm", "fixtures/sample.wasm", "staged_blob"}
+    assert all("WebAssembly binary" in f.detail for f in wasm_findings)
+
+    # Allowlist omitting [wasm_binary] defaults to empty list
+    allow_no_wasm = tmp_path / "no_wasm.toml"
+    allow_no_wasm.write_text(
+        '[untracked_empty]\nglobs = ["**/__init__.py"]\n',
+        encoding="utf-8",
+    )
+    findings_no_wasm, _ = hygiene.check_hygiene(repo, allowlist=allow_no_wasm)
+    assert {f.path for f in findings_no_wasm if f.code == "HYGIENE-BINARY"} == {
+        "stray.wasm",
+        "fixtures/sample.wasm",
+        "staged_blob",
+    }
+
+    # Explicit [wasm_binary] allowlist exempts matching WASM fixtures only, not ELF or other WASM files
+    (repo / "fixtures" / "fake_elf.wasm").write_bytes(b"\x7fELF\x02\x01\x01\x00")
+    allow_with_wasm = tmp_path / "with_wasm.toml"
+    allow_with_wasm.write_text(
+        '[untracked_empty]\nglobs = ["**/__init__.py"]\n\n'
+        '[wasm_binary]\nglobs = ["fixtures/**/*.wasm"]\n',
+        encoding="utf-8",
+    )
+    findings_allow, _ = hygiene.check_hygiene(repo, allowlist=allow_with_wasm)
+    binary_by_path = {f.path: f.detail for f in findings_allow if f.code == "HYGIENE-BINARY"}
+    assert "fixtures/sample.wasm" not in binary_by_path
+    assert "stray.wasm" in binary_by_path
+    assert "staged_blob" in binary_by_path
+    assert "fixtures/fake_elf.wasm" in binary_by_path
+    assert "ELF binary" in binary_by_path["fixtures/fake_elf.wasm"]
+
+    # Invalid [wasm_binary].globs raises ValueError
+    allow_bad_wasm = tmp_path / "bad_wasm.toml"
+    allow_bad_wasm.write_text(
+        '[untracked_empty]\nglobs = ["**/__init__.py"]\n\n'
+        '[wasm_binary]\nglobs = [""]\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="wasm_binary"):
+        hygiene.check_hygiene(repo, allowlist=allow_bad_wasm)
+
+
+def test_hygiene_passes_on_repository_root_allowlist() -> None:
+    repo_allowlist = REPO_ROOT / "scripts" / "lint" / "empty_file_allowlist.toml"
+    allow_cfg = hygiene._load_allowlist(REPO_ROOT, repo_allowlist)
+    assert len(allow_cfg.untracked_empty) >= 3
+    assert allow_cfg.wasm_binary == ()
+
+
+def test_hygiene_detects_tracked_committed_wasm_and_honors_allowlist(tmp_path: Path) -> None:
+    repo = _init_temp_repo(tmp_path)
+    (repo / "fixtures").mkdir()
+    (repo / "fixtures" / "committed.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    (repo / "stray_committed.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    (repo / "fixtures" / "committed_elf.wasm").write_bytes(b"\x7fELF\x02\x01\x01\x00")
+    _git(repo, "add", "fixtures/committed.wasm", "stray_committed.wasm", "fixtures/committed_elf.wasm")
+    _git(repo, "commit", "-m", "commit binaries")
+
+    # Clean committed worktree (no untracked, no staged) must still flag tracked binaries
+    findings, _ = hygiene.check_hygiene(repo)
+    by_path = {f.path: f.detail for f in findings if f.code == "HYGIENE-BINARY"}
+    assert set(by_path) == {
+        "fixtures/committed.wasm",
+        "stray_committed.wasm",
+        "fixtures/committed_elf.wasm",
+    }
+    assert "WebAssembly binary" in by_path["fixtures/committed.wasm"]
+    assert "WebAssembly binary" in by_path["stray_committed.wasm"]
+    assert "ELF binary" in by_path["fixtures/committed_elf.wasm"]
+
+    # Matching [wasm_binary].globs exempts only committed WebAssembly binaries, not ELF or unmatched WASM
+    allow = tmp_path / "wasm_allow.toml"
+    allow.write_text(
+        '[untracked_empty]\nglobs = ["**/__init__.py"]\n\n'
+        '[wasm_binary]\nglobs = ["fixtures/**/*.wasm"]\n',
+        encoding="utf-8",
+    )
+    findings_allow, _ = hygiene.check_hygiene(repo, allowlist=allow)
+    allow_by_path = {f.path: f.detail for f in findings_allow if f.code == "HYGIENE-BINARY"}
+    assert "fixtures/committed.wasm" not in allow_by_path
+    assert "stray_committed.wasm" in allow_by_path
+    assert "fixtures/committed_elf.wasm" in allow_by_path
+
+
 # ── Selfcheck (Synthetic Tree) ───────────────────────────────────────────────
 
 
@@ -997,6 +1338,12 @@ def test_selfcheck_detects_contract_violations(tmp_path: Path) -> None:
     assert any("not executable" in f.message for f in f7)
 
 
+def test_selfcheck_passes_on_repository_root() -> None:
+    findings, meta = selfcheck.run_selfcheck(REPO_ROOT)
+    assert findings == [], f"repository selfcheck findings: {findings}"
+    assert meta["shared_blocks"] == 1
+
+
 # ── Workflow Safety & lint-changed ───────────────────────────────────────────
 
 
@@ -1058,6 +1405,91 @@ def test_lint_changed_runs_moon_only_with_moon_mod_json(tmp_path: Path) -> None:
     logged = moon_log.read_text(encoding="utf-8").splitlines()
     assert "fmt --check" in logged
     assert "check" in logged
+
+
+@pytest.mark.parametrize(
+    "changed_rel",
+    [
+        "moon.mod",
+        "moon.pkg",
+        "src/ir/moon.pkg",
+        "moon.pkg.json",
+        "src/ir/moon.pkg.json",
+        "src/ir/node.mbt",
+    ],
+)
+def test_lint_changed_activates_with_moon_mod_and_detects_moon_pkg(
+    tmp_path: Path, changed_rel: str
+) -> None:
+    repo = _init_temp_repo(tmp_path)
+    (repo / "moon.mod").write_text('name = "ergoviz"\n', encoding="utf-8")
+    _git(repo, "add", "moon.mod")
+    _git(repo, "commit", "-m", "add moon.mod")
+
+    fake_bin = tmp_path / "bin"
+    moon_log = tmp_path / "moon.log"
+    _install_fake_moon(fake_bin, rc=0, log_file=moon_log)
+    env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+
+    target = repo / changed_rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("// updated\n", encoding="utf-8")
+
+    errors = lint_changed.check_changed(repo, env=env)
+    assert errors == []
+    logged = moon_log.read_text(encoding="utf-8").splitlines()
+    assert logged == ["fmt --check", "check"]
+
+
+def test_lint_changed_skips_moon_without_root_manifest_even_for_moon_pkg(tmp_path: Path) -> None:
+    repo = _init_temp_repo(tmp_path)
+    fake_bin = tmp_path / "bin"
+    moon_log = tmp_path / "moon.log"
+    _install_fake_moon(fake_bin, rc=0, log_file=moon_log)
+    env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+
+    (repo / "src" / "moon.pkg").write_text("import {}\n", encoding="utf-8")
+    errors = lint_changed.check_changed(repo, env=env)
+    assert errors == []
+    assert not moon_log.exists()
+
+
+def test_lint_changed_ignores_non_moonbit_changes_when_moon_mod_exists(tmp_path: Path) -> None:
+    repo = _init_temp_repo(tmp_path)
+    (repo / "moon.mod").write_text('name = "ergoviz"\n', encoding="utf-8")
+    _git(repo, "add", "moon.mod")
+    _git(repo, "commit", "-m", "add moon.mod")
+
+    fake_bin = tmp_path / "bin"
+    moon_log = tmp_path / "moon.log"
+    _install_fake_moon(fake_bin, rc=0, log_file=moon_log)
+    env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+
+    (repo / "README.md").write_text("# Docs\n", encoding="utf-8")
+    errors = lint_changed.check_changed(repo, env=env)
+    assert errors == []
+    assert not moon_log.exists()
+
+
+def test_lint_changed_reports_moon_errors_with_moon_mod_and_detects_moon_pkg_with_json_manifest(
+    tmp_path: Path,
+) -> None:
+    repo = _init_temp_repo(tmp_path)
+    (repo / "moon.mod.json").write_text('{"name": "ergoviz"}\n', encoding="utf-8")
+    _git(repo, "add", "moon.mod.json")
+    _git(repo, "commit", "-m", "add moon.mod.json")
+
+    fail_bin = tmp_path / "fail_bin"
+    moon_log = tmp_path / "moon_fail.log"
+    _install_fake_moon(fail_bin, rc=1, log_file=moon_log)
+    env = {"PATH": f"{fail_bin}:{os.environ.get('PATH', '')}"}
+
+    (repo / "src" / "ir").mkdir(parents=True)
+    (repo / "src" / "ir" / "moon.pkg").write_text("import {}\n", encoding="utf-8")
+    errors = lint_changed.check_changed(repo, env=env)
+    assert any("moon fmt --check failed" in e for e in errors)
+    assert any("moon check failed" in e for e in errors)
+    assert moon_log.read_text(encoding="utf-8").splitlines() == ["fmt --check", "check"]
 
 
 # ── Antigravity Hook Adapter ─────────────────────────────────────────────────
@@ -1192,3 +1624,58 @@ def test_agy_hook_payload_shapes_and_exit_zero(tmp_path: Path) -> None:
         == 0
     )
     assert json.loads(out_stop_cont.getvalue())["decision"] == "allow"
+
+
+@pytest.mark.parametrize(
+    ("manifest_name", "content"),
+    [
+        ("moon.mod", 'name = "ergoviz"\n'),
+        ("moon.mod.json", '{"name": "ergoviz"}\n'),
+    ],
+)
+def test_agy_hook_post_edit_runs_moon_fmt_with_moon_mod_or_json(
+    tmp_path: Path, manifest_name: str, content: str
+) -> None:
+    repo = _init_temp_repo(tmp_path)
+    fake_bin = tmp_path / "bin"
+    moon_log = tmp_path / "moon.log"
+    _install_fake_moon(fake_bin, rc=0, log_file=moon_log)
+    env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+
+    mbt_payload = json.dumps(
+        {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(repo / "src" / "main.mbt"), "Content": "fn main {}\n"},
+            },
+            "cwd": str(repo),
+        }
+    )
+
+    # Without root manifest, post-edit does not invoke moon fmt
+    out_noop = io.StringIO()
+    assert agy_hook.run(["post-edit"], stdin=io.StringIO(mbt_payload), stdout=out_noop, env=env) == 0
+    assert json.loads(out_noop.getvalue()) == {}
+    assert not moon_log.exists()
+
+    # With moon.mod or moon.mod.json, post-edit runs moon fmt for .mbt edits only
+    (repo / manifest_name).write_text(content, encoding="utf-8")
+
+    md_payload = json.dumps(
+        {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(repo / "README.md"), "Content": "# Docs\n"},
+            },
+            "cwd": str(repo),
+        }
+    )
+    out_md = io.StringIO()
+    assert agy_hook.run(["post-edit"], stdin=io.StringIO(md_payload), stdout=out_md, env=env) == 0
+    assert json.loads(out_md.getvalue()) == {}
+    assert not moon_log.exists()
+
+    out_mbt = io.StringIO()
+    assert agy_hook.run(["post-edit"], stdin=io.StringIO(mbt_payload), stdout=out_mbt, env=env) == 0
+    assert json.loads(out_mbt.getvalue()) == {}
+    assert moon_log.read_text(encoding="utf-8").splitlines() == ["fmt"]
