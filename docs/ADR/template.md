@@ -37,8 +37,8 @@ Proposed
 ## Affected Components
 
 <!-- この決定の影響を受けるコンポーネントを列挙する（frontmatter の affected_components と整合させること） -->
-<!-- 許可値: harness, docs, ci, tooling, repo-wide -->
-<!-- 例: harness (scripts/harness/), docs (docs/ADR/), ci (.github/workflows/) -->
+<!-- 許可値: compiler, harness, docs, ci, tooling, repo-wide -->
+<!-- 例: compiler (src/), harness (scripts/harness/), docs (docs/ADR/), ci (.github/workflows/) -->
 
 -
 
