@@ -36,14 +36,42 @@ fn[T : Eq] span_bucket_contains(
 }
 
 ///|
-/// Per-document monotonic SVG accessibility ID counter and pre-indexed lookup
-/// tables built once per `render_html` call.
+/// Active section anchor numbering context for deterministic in-lens IDs.
+priv struct AnchorContext {
+  section_index : Int32
+  mut next_h3 : Int32
+  mut top_level_block : Int32
+}
+
+///|
+/// Per-document monotonic SVG accessibility ID counter, pre-indexed lookup
+/// tables, and optional section anchor context built once per `render_html` call.
 priv struct RenderState {
   mut next_svg_id : Int32
   hoisted_compares : Map[String, Array[@ir.CompareBlock]]
   weak_counts : Map[Int32, Int32]
   weak_cell_set : Map[String, Bool]
   uncritical_by_compare : Map[Int32, @ir.UncriticalVerdictSignal]
+  mut anchor_ctx : AnchorContext?
+}
+
+///|
+fn section_anchor_id(section_index : Int32) -> String {
+  "ev-s\{section_index}"
+}
+
+///|
+fn heading_anchor_id(section_index : Int32, h3_ordinal : Int32) -> String {
+  "ev-s\{section_index}-h\{h3_ordinal}"
+}
+
+///|
+fn list_item_anchor_id(
+  section_index : Int32,
+  block_index : Int32,
+  item_index : Int32,
+) -> String {
+  "ev-s\{section_index}-b\{block_index}-i\{item_index}"
 }
 
 ///|
@@ -77,6 +105,7 @@ fn RenderState::new(doc : @ir.DocumentIR) -> RenderState {
     weak_counts,
     weak_cell_set,
     uncritical_by_compare,
+    anchor_ctx: None,
   }
 }
 
@@ -85,6 +114,64 @@ fn RenderState::alloc_svg_id(self : RenderState) -> Int32 {
   let id = self.next_svg_id
   self.next_svg_id += 1
   id
+}
+
+///|
+fn RenderState::begin_section_anchors(
+  self : RenderState,
+  section_index : Int32,
+) -> Unit {
+  self.anchor_ctx = Some({ section_index, next_h3: 1, top_level_block: 0, })
+}
+
+///|
+fn RenderState::end_section_anchors(self : RenderState) -> Unit {
+  self.anchor_ctx = None
+}
+
+///|
+fn RenderState::set_top_level_block(
+  self : RenderState,
+  block_index : Int32,
+) -> Unit {
+  match self.anchor_ctx {
+    Some(ctx) => ctx.top_level_block = block_index
+    None => ()
+  }
+}
+
+///|
+fn RenderState::alloc_h3_anchor_id(self : RenderState) -> String? {
+  match self.anchor_ctx {
+    Some(ctx) => {
+      let ordinal = ctx.next_h3
+      ctx.next_h3 += 1
+      Some(heading_anchor_id(ctx.section_index, ordinal))
+    }
+    None => None
+  }
+}
+
+///|
+fn RenderState::top_level_list_item_anchor_id(
+  self : RenderState,
+  item_index : Int32,
+) -> String? {
+  match self.anchor_ctx {
+    Some(ctx) =>
+      if ctx.top_level_block > 0 {
+        Some(
+          list_item_anchor_id(
+            ctx.section_index,
+            ctx.top_level_block,
+            item_index,
+          ),
+        )
+      } else {
+        None
+      }
+    None => None
+  }
 }
 
 ///|
@@ -119,36 +206,6 @@ fn inlines_plain_string(inlines : Array[@ir.Inline]) -> String {
 }
 
 ///|
-fn is_bold_lead_delimiter(ch : Char) -> Bool {
-  ch == '。' || ch == '：' || ch == ':' || ch == '.'
-}
-
-///|
-fn strip_leading_ascii_space(s : String) -> String {
-  let len = s.length()
-  let mut start : Int32 = 0
-  while start < len {
-    let cu = s.code_unit_at(start).to_int()
-    if cu == 0x20 || cu == 0x09 {
-      start += 1
-    } else {
-      break
-    }
-  }
-  if start == 0 {
-    return s
-  }
-  let buf = StringBuilder(capacity=len - start)
-  let mut i = start
-  while i < len {
-    let (cp, next_i) = next_unicode_scalar(s, i)
-    buf.write_char(cp.unsafe_to_char())
-    i = next_i
-  }
-  buf.to_string()
-}
-
-///|
 fn has_visible_inlines(inlines : Array[@ir.Inline]) -> Bool {
   for item in inlines {
     match item {
@@ -174,78 +231,36 @@ fn has_visible_inlines(inlines : Array[@ir.Inline]) -> Bool {
 }
 
 ///|
-/// Splits a list item that starts with a short `Inline::Strong` lead phrase
-/// terminated by a single delimiter (`。`, `：`, `:`, `.`) into `(lead, rest)`
-/// for two-column rendering when trailing inline text or child blocks exist.
-fn split_bold_lead_for_render(
-  inlines : Array[@ir.Inline],
-  has_children : Bool,
-) -> (Array[@ir.Inline], Array[@ir.Inline])? {
-  if inlines.is_empty() {
-    return None
-  }
-  let lead_inlines = match inlines[0] {
-    @ir.Inline::Strong(children) => children
-    _ => return None
-  }
-  let lead_plain = inlines_plain_string(lead_inlines)
-  if lead_plain.is_empty() {
-    return None
-  }
-  let mut prev_ch : Char = ' '
-  let mut last_ch : Char = ' '
-  let mut char_count : Int32 = 0
-  for ch in lead_plain {
-    prev_ch = last_ch
-    last_ch = ch
-    char_count += 1
-  }
-  if char_count <= 1 ||
-    !is_bold_lead_delimiter(last_ch) ||
-    is_bold_lead_delimiter(prev_ch) {
-    return None
-  }
-  if @layout.estimate_text_units(lead_plain) > 40 {
-    return None
-  }
-  let rest : Array[@ir.Inline] = []
-  let mut trimmed_first = false
-  for i = 1; i < inlines.length(); i = i + 1 {
-    let item = inlines[i]
-    if !trimmed_first {
-      trimmed_first = true
-      match item {
-        @ir.Inline::Text(text) => {
-          let stripped = strip_leading_ascii_space(text)
-          if !stripped.is_empty() {
-            rest.push(@ir.Inline::Text(stripped))
-          }
-        }
-        _ => rest.push(item)
-      }
-    } else {
-      rest.push(item)
-    }
-  }
-  if !has_visible_inlines(rest) && !has_children {
-    return None
-  }
-  Some((lead_inlines, rest))
-}
-
-///|
-fn should_render_lead_list(items : Array[@ir.ListItem]) -> Bool {
+/// Decides per list whether items qualify for 2-column `.ev-lead-list` layout
+/// using `@outline.split_lead` as the single source of truth.
+/// Returns `Some(splits)` iff the list has >= 2 items, at least 50% of items
+/// have a lead (`@outline.split_lead` returns `Some`), and no lead key exceeds
+/// 40 UAX #11 display units.
+fn resolve_lead_list_splits(
+  items : Array[@ir.ListItem],
+) -> Array[@outline.LeadSplit?]? {
   if items.length() < 2 {
-    return false
+    return None
   }
+  let splits : Array[@outline.LeadSplit?] = []
   let mut matched : Int32 = 0
   for item in items {
-    match split_bold_lead_for_render(item.inlines, !item.children.is_empty()) {
-      Some(_) => matched += 1
-      None => ()
+    match @outline.split_lead(item) {
+      Some(split) => {
+        if @layout.estimate_text_units(split.key) > 40 {
+          return None
+        }
+        splits.push(Some(split))
+        matched += 1
+      }
+      None => splits.push(None)
     }
   }
-  matched * 2 >= items.length()
+  if matched * 2 >= items.length() {
+    Some(splits)
+  } else {
+    None
+  }
 }
 
 ///|
@@ -580,6 +595,116 @@ fn clamp_heading_level(level : Int32) -> Int32 {
 }
 
 ///|
+fn write_li_open(buf : StringBuilder, cls : String, item_id : String?) -> Unit {
+  buf.write_string("<li")
+  if !cls.is_empty() {
+    buf.write_string(" class=\"")
+    buf.write_string(cls)
+    buf.write_char('"')
+  }
+  match item_id {
+    Some(id) => {
+      buf.write_string(" id=\"")
+      buf.write_string(id)
+      buf.write_char('"')
+    }
+    None => ()
+  }
+  buf.write_char('>')
+}
+
+///|
+fn render_list_block(
+  buf : StringBuilder,
+  items : Array[@ir.ListItem],
+  state : RenderState,
+  ordered : Bool,
+  allow_lead_list : Bool,
+  omit_hoisted_compare_ref : Bool,
+) -> Unit {
+  let saved_top_block = match state.anchor_ctx {
+    Some(ctx) => ctx.top_level_block
+    None => 0
+  }
+  if allow_lead_list {
+    match resolve_lead_list_splits(items) {
+      Some(splits) => {
+        if ordered {
+          buf.write_string(
+            "<ol class=\"ev-list ev-list-ordered ev-lead-list\">",
+          )
+        } else {
+          buf.write_string("<ul class=\"ev-list ev-lead-list\">")
+        }
+        for idx, item in items {
+          let item_id = state.top_level_list_item_anchor_id(idx + 1)
+          match splits[idx] {
+            Some(split) => {
+              write_li_open(buf, "ev-lead-row", item_id)
+              buf.write_string("<div class=\"ev-lead-key\"><strong>")
+              render_inlines(buf, split.lead, false)
+              buf.write_string("</strong></div><div class=\"ev-lead-val\">")
+              if has_visible_inlines(split.rest) {
+                render_inlines(buf, split.rest, false)
+              }
+              state.set_top_level_block(0)
+              for child in item.children {
+                render_block(buf, child, state, false, omit_hoisted_compare_ref)
+              }
+              state.set_top_level_block(saved_top_block)
+              buf.write_string("</div></li>")
+            }
+            None => {
+              write_li_open(buf, "ev-lead-row ev-lead-row-plain", item_id)
+              buf.write_string("<div class=\"ev-lead-val\">")
+              render_inlines(buf, item.inlines, false)
+              state.set_top_level_block(0)
+              for child in item.children {
+                render_block(buf, child, state, false, omit_hoisted_compare_ref)
+              }
+              state.set_top_level_block(saved_top_block)
+              buf.write_string("</div></li>")
+            }
+          }
+        }
+        if ordered {
+          buf.write_string("</ol>")
+        } else {
+          buf.write_string("</ul>")
+        }
+        return
+      }
+      None => ()
+    }
+  }
+
+  if ordered {
+    buf.write_string("<ol class=\"ev-list ev-list-ordered\">")
+  } else {
+    buf.write_string("<ul class=\"ev-list\">")
+  }
+  let child_allow_lead = if ordered { allow_lead_list } else { false }
+  for idx, item in items {
+    let item_id = state.top_level_list_item_anchor_id(idx + 1)
+    write_li_open(buf, "", item_id)
+    render_inlines(buf, item.inlines, false)
+    state.set_top_level_block(0)
+    for child in item.children {
+      render_block(
+        buf, child, state, child_allow_lead, omit_hoisted_compare_ref,
+      )
+    }
+    state.set_top_level_block(saved_top_block)
+    buf.write_string("</li>")
+  }
+  if ordered {
+    buf.write_string("</ol>")
+  } else {
+    buf.write_string("</ul>")
+  }
+}
+
+///|
 fn render_bullet_list(
   buf : StringBuilder,
   items : Array[@ir.ListItem],
@@ -587,51 +712,26 @@ fn render_bullet_list(
   allow_lead_list : Bool,
   omit_hoisted_compare_ref : Bool,
 ) -> Unit {
-  if allow_lead_list && should_render_lead_list(items) {
-    buf.write_string("<ul class=\"ev-list ev-lead-list\">")
-    for item in items {
-      match
-        split_bold_lead_for_render(item.inlines, !item.children.is_empty()) {
-        Some((lead, rest)) => {
-          buf.write_string(
-            "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>",
-          )
-          render_inlines(buf, lead, false)
-          buf.write_string("</strong></div><div class=\"ev-lead-val\">")
-          if has_visible_inlines(rest) {
-            render_inlines(buf, rest, false)
-          }
-          for child in item.children {
-            render_block(buf, child, state, false, omit_hoisted_compare_ref)
-          }
-          buf.write_string("</div></li>")
-        }
-        None => {
-          buf.write_string(
-            "<li class=\"ev-lead-row ev-lead-row-plain\"><div class=\"ev-lead-val\">",
-          )
-          render_inlines(buf, item.inlines, false)
-          for child in item.children {
-            render_block(buf, child, state, false, omit_hoisted_compare_ref)
-          }
-          buf.write_string("</div></li>")
-        }
-      }
-    }
-    buf.write_string("</ul>")
-    return
-  }
+  render_list_block(
+    buf, items, state, false, allow_lead_list, omit_hoisted_compare_ref,
+  )
+}
 
-  buf.write_string("<ul class=\"ev-list\">")
-  for item in items {
-    buf.write_string("<li>")
-    render_inlines(buf, item.inlines, false)
-    for child in item.children {
-      render_block(buf, child, state, false, omit_hoisted_compare_ref)
-    }
-    buf.write_string("</li>")
+///|
+fn render_section_blocks_with_anchors(
+  buf : StringBuilder,
+  blocks : Array[@ir.Block],
+  section_index : Int32,
+  state : RenderState,
+  allow_lead_list : Bool,
+  omit_hoisted_compare_ref : Bool,
+) -> Unit {
+  state.begin_section_anchors(section_index)
+  for idx, block in blocks {
+    state.set_top_level_block(idx + 1)
+    render_block(buf, block, state, allow_lead_list, omit_hoisted_compare_ref)
   }
-  buf.write_string("</ul>")
+  state.end_section_anchors()
 }
 
 ///|
@@ -646,11 +746,21 @@ fn render_block(
     @ir.Block::Heading(level~, text~, raw_text~) => {
       let lvl = clamp_heading_level(level)
       let tag = "h" + lvl.to_string()
+      let h3_id = if level == 3 { state.alloc_h3_anchor_id() } else { None }
       buf.write_char('<')
       buf.write_string(tag)
       buf.write_string(" class=\"ev-heading ev-")
       buf.write_string(tag)
-      buf.write_string("\">")
+      buf.write_char('"')
+      match h3_id {
+        Some(id) => {
+          buf.write_string(" id=\"")
+          buf.write_string(id)
+          buf.write_char('"')
+        }
+        None => ()
+      }
+      buf.write_char('>')
       if text.is_empty() {
         write_escaped_text(buf, raw_text)
       } else {
@@ -669,20 +779,10 @@ fn render_block(
       render_bullet_list(
         buf, items, state, allow_lead_list, omit_hoisted_compare_ref,
       )
-    @ir.Block::OrderedList(items) => {
-      buf.write_string("<ol class=\"ev-list ev-list-ordered\">")
-      for item in items {
-        buf.write_string("<li>")
-        render_inlines(buf, item.inlines, false)
-        for child in item.children {
-          render_block(
-            buf, child, state, allow_lead_list, omit_hoisted_compare_ref,
-          )
-        }
-        buf.write_string("</li>")
-      }
-      buf.write_string("</ol>")
-    }
+    @ir.Block::OrderedList(items) =>
+      render_list_block(
+        buf, items, state, true, allow_lead_list, omit_hoisted_compare_ref,
+      )
     @ir.Block::CodeBlock(lang~, code~) => {
       buf.write_string("<pre class=\"ev-code-block\"")
       if !lang.is_empty() {
