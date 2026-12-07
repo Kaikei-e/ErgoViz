@@ -844,7 +844,7 @@ test "render_html opens header directly with h1, shows telemetry, unknowns salie
   let details_pos = find_substr(body, "<details ", 0)
   assert_true(tldr_pos > 0 && details_pos > tldr_pos)
 
-  // Verify remaining lifecycle status badge classes and calm 0-unknown state
+  // Verify remaining lifecycle status badge classes and omitted 0-unknown TL;DR
   let statuses : Array[(@ir.AdrStatus, String)] = [
     (@ir.AdrStatus::Accepted, "ev-status-accepted"),
     (@ir.AdrStatus::Superseded, "ev-status-superseded"),
@@ -859,9 +859,9 @@ test "render_html opens header directly with h1, shows telemetry, unknowns salie
       ),
     )
     assert_true(b.contains("ev-badge-status " + cls))
-    assert_true(b.contains("ev-unknowns-clear"))
-    assert_true(b.contains("<span class=\"ev-count-badge\">0</span>"))
-    assert_true(b.contains("No explicit unknowns recorded."))
+    assert_false(b.contains("ev-unknowns-clear"))
+    assert_false(b.contains("No explicit unknowns recorded."))
+    assert_false(b.contains("ev-tldr-grid"))
     assert_false(b.contains("Revisit Threshold"))
   }
 }
@@ -1996,7 +1996,9 @@ test "render_html handles tree size/depth fallbacks, unknown-cell-only salience,
   assert_no_forbidden_patterns(edge_html)
   let edge_body = body_of(edge_html)
   assert_true(
-    edge_body.contains("<h3 class=\"ev-lens-section-heading\">Appendix</h3>"),
+    edge_body.contains(
+      "<h3 class=\"ev-lens-section-heading\" id=\"ev-s1\">Appendix</h3>",
+    ),
   )
   assert_true(
     edge_body.contains("<h2 class=\"ev-heading ev-h2\">Clamped Low</h2>"),
@@ -2313,7 +2315,7 @@ test "render_html rejects doubled trailing delimiters in bold-lead list split" {
   )
   assert_true(
     body.contains(
-      "<li class=\"ev-lead-row ev-lead-row-plain\"><div class=\"ev-lead-val\"><strong>Foo。。</strong>Must remain plain row.</div></li>",
+      "<li class=\"ev-lead-row ev-lead-row-plain\" id=\"ev-s1-b2-i3\"><div class=\"ev-lead-val\"><strong>Foo。。</strong>Must remain plain row.</div></li>",
     ),
   )
 }

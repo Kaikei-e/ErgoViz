@@ -1271,10 +1271,10 @@ test "parse_and_validate deduplicates slot blocks and drops placeholder items wi
 }
 
 ///|
-test "parse_and_validate requires exactly one trailing delimiter inside bold-lead slot keys" {
-  let no_delim_adr =
+test "parse_and_validate extracts outside-delimiter bold-lead slots and rejects undelimited or doubled delimiters" {
+  let malformed_only_adr =
     #|---
-    #|title: Strict bold-lead trailing delimiter
+    #|title: Malformed and undelimited bold leads
     #|date: 2026-06-20
     #|status: proposed
     #|affected_components: [compiler]
@@ -1283,7 +1283,54 @@ test "parse_and_validate requires exactly one trailing delimiter inside bold-lea
     #|Proposed
     #|## Context
     #|- **Unknowns** are tracked in a separate document.
-    #|- **Unknowns**: colon outside bold is not promoted.
+    #|- **Unknowns。。** doubled Japanese period is not promoted.
+    #|- **Unknowns.:** mixed doubled delimiters are not promoted.
+    #|- **Unknowns. :** spaced doubled delimiters are not promoted.
+    #|- **:** delimiter alone is not promoted.
+    #|## Decision
+    #|```ev-compare
+    #|options:
+    #|  a: Option A
+    #|  b: Option B
+    #|criteria:
+    #|  - Speed: [high, mid]
+    #|verdict: a
+    #|```
+    #|## Consequences
+    #|- **Tradeoffs** were deferred.
+    #|- **Cons..** doubled ASCII period.
+    #|- **Pros。。** x
+    #|- **Pros::** doubled ASCII colon
+    #|- **Risks** remain unchanged.
+    #|- **Revisit Threshold** will be decided after launch.
+  match @validate.parse_and_validate(malformed_only_adr) {
+    Err(diags) => fail("Expected Ok, got \{@ir.diagnostics_to_json(diags)}")
+    Ok(doc) => {
+      assert_eq(doc.unknowns, [])
+      assert_eq(doc.unknown_items, [])
+      assert_eq(doc.pros, [])
+      assert_eq(doc.cons_tradeoffs, [])
+      assert_eq(doc.risks, [])
+      assert_eq(doc.revisit_thresholds, [])
+      assert_eq(doc.audit.has_cons_tradeoffs, false)
+      assert_eq(doc.audit.uncritical_verdicts, [
+        { compare_index: 0, verdict_key: "a", verdict_label: "Option A", },
+      ])
+    }
+  }
+
+  let outside_delim_adr =
+    #|---
+    #|title: Outside-delimiter bold-lead extraction with malformed neighbors
+    #|date: 2026-06-20
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|---
+    #|## Status
+    #|Proposed
+    #|## Context
+    #|- **Unknowns** are tracked in a separate document.
+    #|- **Unknowns**: colon outside bold is promoted.
     #|- **Unknowns。。** doubled Japanese period is not promoted.
     #|- **Unknowns.:** mixed doubled delimiters are not promoted.
     #|- **Unknowns. :** spaced doubled delimiters are not promoted.
@@ -1306,19 +1353,23 @@ test "parse_and_validate requires exactly one trailing delimiter inside bold-lea
     #|- **Pros::** doubled ASCII colon
     #|- **Risks** remain unchanged.
     #|- **Revisit Threshold** will be decided after launch.
-  match @validate.parse_and_validate(no_delim_adr) {
+  match @validate.parse_and_validate(outside_delim_adr) {
     Err(diags) => fail("Expected Ok, got \{@ir.diagnostics_to_json(diags)}")
     Ok(doc) => {
-      assert_eq(doc.unknowns, [])
-      assert_eq(doc.unknown_items, [])
-      assert_eq(doc.pros, [])
-      assert_eq(doc.cons_tradeoffs, [])
+      assert_eq(doc.unknowns, [
+        @ir.Block::Paragraph([
+          @ir.Inline::Text("colon outside bold is promoted."),
+        ]),
+      ])
+      assert_eq(doc.unknown_items, ["colon outside bold is promoted."])
+      assert_eq(doc.pros, [@ir.Block::Paragraph([@ir.Inline::Text("Fast")])])
+      assert_eq(doc.cons_tradeoffs, [
+        @ir.Block::Paragraph([@ir.Inline::Text("colon outside bold.")]),
+      ])
       assert_eq(doc.risks, [])
       assert_eq(doc.revisit_thresholds, [])
-      assert_eq(doc.audit.has_cons_tradeoffs, false)
-      assert_eq(doc.audit.uncritical_verdicts, [
-        { compare_index: 0, verdict_key: "a", verdict_label: "Option A", },
-      ])
+      assert_eq(doc.audit.has_cons_tradeoffs, true)
+      assert_eq(doc.audit.uncritical_verdicts, [])
     }
   }
 

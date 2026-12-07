@@ -916,9 +916,15 @@ test "nested lists, placeholder Unknowns, table Unknowns badge, and hardened mai
       body, "<ol class=\"ev-list ev-list-ordered\"><li><strong>Heading</strong>:<ul class=\"ev-list\"><li>Sub A</li><li>Sub B</li></ul></li><li><strong>Second item</strong></li></ol>",
     ),
   )
-  assert_true(contains_str(body, "ev-unknowns-clear"))
+  assert_false(contains_str(body, "ev-unknowns-clear"))
   assert_false(contains_str(body, "ev-unknowns-active"))
-  assert_true(contains_str(body, "<span class=\"ev-count-badge\">0</span>"))
+  assert_false(contains_str(body, "ev-unknowns-card"))
+  assert_false(contains_str(body, "ev-kpi-alert"))
+  assert_true(
+    contains_str(
+      body, "<label class=\"ev-kpi ev-kpi-unknowns\" for=\"ev-lens-3\"><span class=\"ev-kpi-value\">0</span><span class=\"ev-kpi-label\">Unknowns</span></label>",
+    ),
+  )
   assert_true(contains_str(body, "<span class=\"ev-blocked-link\">crlf</span>"))
   assert_true(
     contains_str(body, "<span class=\"ev-blocked-link\">space</span>"),

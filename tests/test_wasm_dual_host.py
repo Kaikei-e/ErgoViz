@@ -1103,10 +1103,14 @@ def test_unknowns_placeholder_clear_and_table_nonzero_badge_dual_host(
         expand_all=False,
     )
     clear_body = extract_html_body(clear_html)
-    assert "ev-unknowns-clear" in clear_body
+    assert "ev-unknowns-clear" not in clear_body
     assert "ev-unknowns-active" not in clear_body
-    assert '<span class="ev-count-badge">0</span>' in clear_body
-    assert "No explicit unknowns recorded." in clear_body
+    assert (
+        '<label class="ev-kpi ev-kpi-unknowns" for="ev-lens-3">'
+        '<span class="ev-kpi-value">0</span>'
+        '<span class="ev-kpi-label">Unknowns</span></label>'
+    ) in clear_body
+    assert "ev-kpi-alert" not in clear_body
 
     table_doc = (
         "---\n"
