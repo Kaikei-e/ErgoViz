@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-07
+
+Structural visualization for real-world ADRs and a light-only palette. The Core
+WASM ABI (five exports, zero host imports) is unchanged.
+
+### Added
+
+- Overview KPI tiles (Decisions, Options, Tradeoffs, Unknowns, Evidence,
+  Related) that switch lenses without JavaScript, plus a decision map built
+  from explicit headings and numbered or bulleted decisions.
+- Sticky outline rail for the active lens on wide viewports (hidden on narrow
+  screens, with `--expand-all`, and in print).
+- Option cards for alternatives, with Rejected / Adopted badges shown only when
+  the source states the verdict explicitly.
+- Evidence index (code citations, links, ADR references per group) and a
+  related-ADR table, plus a collapsed dependency list in the header when an ADR
+  has seven or more references.
+- New pure `outline` package that extracts these structures from the parsed
+  Markdown without inferring or summarizing prose.
+
+### Changed
+
+- Bold-lead slot extraction accepts a delimiter outside the bold span
+  (`**Gains**: ...`) and matches allowlisted terms by boundary-delimited prefix,
+  so tradeoff boards and Unknowns populate from typical ADRs.
+- The zero-Unknowns card is replaced by an Unknowns KPI tile.
+- Bold-lead lists choose a two-column or stacked layout per list.
+- The console uses a light-only forest and white palette; the OS-linked dark
+  mode is removed (forced-colors and reduced-motion support remain).
+- README screenshots regenerated for the new console.
+
 ## [0.1.0] - 2026-12-05
 
 Initial public release of ErgoViz: a deterministic, Zero-JS, zero-dependency
@@ -33,4 +64,5 @@ single-ADR compiler for DocDag, implemented in MoonBit (`--target wasm`).
   ADR graph checks, harness lint, MoonBit compiler verification, and tagged
   releases (`moon.mod` version is the single source of truth).
 
+[0.2.0]: https://github.com/Kaikei-e/ErgoViz/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Kaikei-e/ErgoViz/releases/tag/v0.1.0
