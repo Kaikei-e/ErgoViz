@@ -26,7 +26,7 @@ def _load_release_version_module():
 
 def test_moon_mod_declares_semver_version() -> None:
     text = MOON_MOD.read_text(encoding="utf-8")
-    assert 'version = "0.1.0"' in text
+    assert 'version = "0.2.0"' in text
 
 
 def test_cli_version_matches_moon_mod() -> None:
