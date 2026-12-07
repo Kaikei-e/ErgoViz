@@ -611,6 +611,53 @@ fn is_slot_trailing_punct(ch : Char) -> Bool {
 }
 
 ///|
+fn is_slot_prefix_boundary(ch : Char) -> Bool {
+  ch == '・' ||
+  ch == 'と' ||
+  ch == '、' ||
+  ch == '／' ||
+  ch == '/' ||
+  ch == '（' ||
+  ch == '(' ||
+  ch == ' '
+}
+
+///|
+let slot_allowlist : Array[(String, SlotKind)] = [
+  ("Unknowns", SlotKind::Unknowns),
+  ("Unverified", SlotKind::Unknowns),
+  ("Open Questions", SlotKind::Unknowns),
+  ("未確認", SlotKind::Unknowns),
+  ("未確認事項", SlotKind::Unknowns),
+  ("確かめていないこと", SlotKind::Unknowns),
+  ("未決事項", SlotKind::Unknowns),
+  ("確かめていない範囲", SlotKind::Unknowns),
+  ("Revisit Threshold", SlotKind::RevisitThreshold),
+  ("Verification Gates", SlotKind::RevisitThreshold),
+  ("決定を覆す条件", SlotKind::RevisitThreshold),
+  ("決定を覆す条件（Threshold）", SlotKind::RevisitThreshold),
+  ("今後の検証ゲート", SlotKind::RevisitThreshold),
+  ("見直し条件", SlotKind::RevisitThreshold),
+  ("Pros", SlotKind::Pros),
+  ("Gains", SlotKind::Pros),
+  ("Benefits", SlotKind::Pros),
+  ("得るもの", SlotKind::Pros),
+  ("メリット", SlotKind::Pros),
+  ("利点", SlotKind::Pros),
+  ("Cons", SlotKind::ConsTradeoffs),
+  ("Cons / Tradeoffs", SlotKind::ConsTradeoffs),
+  ("Tradeoffs", SlotKind::ConsTradeoffs),
+  ("Losses", SlotKind::ConsTradeoffs),
+  ("失うもの", SlotKind::ConsTradeoffs),
+  ("デメリット", SlotKind::ConsTradeoffs),
+  ("トレードオフ", SlotKind::ConsTradeoffs),
+  ("Risks", SlotKind::Risks),
+  ("Accepted Risks", SlotKind::Risks),
+  ("引き受けるリスク", SlotKind::Risks),
+  ("リスク", SlotKind::Risks),
+]
+
+///|
 fn strip_trailing_single_punct(raw : String) -> String {
   let trimmed = trim_ws(raw)
   let chars : Array[Char] = []
@@ -653,42 +700,67 @@ fn trim_leading_ws(s : String) -> String {
 }
 
 ///|
-fn classify_slot_key(raw_key : String) -> SlotKind? {
-  match raw_key {
-    "Unknowns"
-    | "Unverified"
-    | "Open Questions"
-    | "未確認"
-    | "未確認事項"
-    | "確かめていないこと" => Some(SlotKind::Unknowns)
-    "Revisit Threshold"
-    | "Verification Gates"
-    | "決定を覆す条件"
-    | "決定を覆す条件（Threshold）"
-    | "今後の検証ゲート"
-    | "見直し条件" => Some(SlotKind::RevisitThreshold)
-    "Pros"
-    | "Gains"
-    | "Benefits"
-    | "得るもの"
-    | "メリット"
-    | "利点" => Some(SlotKind::Pros)
-    "Cons"
-    | "Cons / Tradeoffs"
-    | "Tradeoffs"
-    | "Losses"
-    | "失うもの"
-    | "デメリット"
-    | "トレードオフ" => Some(SlotKind::ConsTradeoffs)
-    "Risks" | "Accepted Risks" | "引き受けるリスク" | "リスク" =>
-      Some(SlotKind::Risks)
-    _ => None
+/// Matches `key_chars` against `term` using exact or boundary-delimited prefix
+/// matching, returning the matched scalar count so callers can pick the longest
+/// matching allowlist term.
+fn match_slot_term_len(key_chars : Array[Char], term : String) -> Int32? {
+  let klen = key_chars.length()
+  let mut i = 0
+  for ch in term {
+    if i >= klen || key_chars[i] != ch {
+      return None
+    }
+    i += 1
   }
+  if i == klen || is_slot_prefix_boundary(key_chars[i]) {
+    Some(i)
+  } else {
+    None
+  }
+}
+
+///|
+fn classify_slot_key(raw_key : String) -> SlotKind? {
+  let trimmed = trim_ws(raw_key)
+  if trimmed.is_empty() {
+    return None
+  }
+  let key_chars : Array[Char] = []
+  for ch in trimmed {
+    key_chars.push(ch)
+  }
+  let mut best_len = 0
+  let mut best_kind : SlotKind? = None
+  for entry in slot_allowlist {
+    let (term, kind) = entry
+    match match_slot_term_len(key_chars, term) {
+      Some(matched_len) =>
+        if matched_len > best_len {
+          best_len = matched_len
+          best_kind = Some(kind)
+        }
+      None => ()
+    }
+  }
+  best_kind
 }
 
 ///|
 fn classify_slot_heading(raw_text : String) -> SlotKind? {
   classify_slot_key(strip_trailing_single_punct(raw_text))
+}
+
+///|
+fn ends_with_slot_punct(raw : String) -> Bool {
+  let trimmed = trim_ws(raw)
+  let mut last : Char? = None
+  for ch in trimmed {
+    last = Some(ch)
+  }
+  match last {
+    Some(ch) => is_slot_trailing_punct(ch)
+    None => false
+  }
 }
 
 ///|
@@ -717,32 +789,63 @@ fn strip_required_single_trailing_punct(raw : String) -> String? {
 }
 
 ///|
-fn split_leading_bold_key(
-  inlines : Array[@ir.Inline],
-) -> (String, Array[@ir.Inline])? {
-  let len = inlines.length()
-  let mut idx = 0
-  while idx < len {
-    match inlines[idx] {
-      @ir.Inline::Text(text) if trim_ws(text).is_empty() => idx += 1
-      _ => break
-    }
+/// Strips a single leading slot delimiter immediately after `Inline::Strong`,
+/// rejecting doubled delimiters (e.g. `::`, `：：`).
+fn strip_required_single_leading_punct(raw : String) -> String? {
+  let chars : Array[Char] = []
+  for ch in raw {
+    chars.push(ch)
   }
-  if idx >= len {
+  let len = chars.length()
+  if len == 0 || !is_slot_trailing_punct(chars[0]) {
     return None
   }
-  let children = match inlines[idx] {
-    @ir.Inline::Strong(c) => c
-    _ => return None
+  if len >= 2 && is_slot_trailing_punct(chars[1]) {
+    return None
   }
-  let key = match
-    strip_required_single_trailing_punct(inlines_to_plain_text(children)) {
-    Some(k) => k
-    None => return None
+  let buf = StringBuilder()
+  for i = 1; i < len; i = i + 1 {
+    buf.write_char(chars[i])
   }
+  Some(buf.to_string())
+}
+
+///|
+fn has_only_whitespace_inlines(
+  inlines : Array[@ir.Inline],
+  start_idx : Int32,
+) -> Bool {
+  let len = inlines.length()
+  let mut i = start_idx
+  while i < len {
+    match inlines[i] {
+      @ir.Inline::Text(text) if trim_ws(text).is_empty() => i += 1
+      _ => return false
+    }
+  }
+  true
+}
+
+///|
+fn collect_remaining_inlines(
+  inlines : Array[@ir.Inline],
+  start_idx : Int32,
+  leading_text : String?,
+) -> Array[@ir.Inline] {
   let remaining : Array[@ir.Inline] = []
   let mut trimmed_first = false
-  let mut i = idx + 1
+  match leading_text {
+    Some(text) => {
+      let t = trim_leading_ws(text)
+      if !t.is_empty() {
+        remaining.push(@ir.Inline::Text(t))
+        trimmed_first = true
+      }
+    }
+    None => ()
+  }
+  let len = inlines.length()
+  let mut i = start_idx
   while i < len {
     let item = inlines[i]
     if !trimmed_first {
@@ -764,7 +867,61 @@ fn split_leading_bold_key(
     }
     i += 1
   }
-  Some((key, remaining))
+  remaining
+}
+
+///|
+/// Extracts a leading `Inline::Strong` slot key using the three accepted forms:
+/// delimiter-inside, delimiter-outside, or bare strong with child blocks.
+fn split_leading_bold_key(
+  inlines : Array[@ir.Inline],
+  has_children : Bool,
+) -> (String, Array[@ir.Inline])? {
+  let len = inlines.length()
+  let mut idx = 0
+  while idx < len {
+    match inlines[idx] {
+      @ir.Inline::Text(text) if trim_ws(text).is_empty() => idx += 1
+      _ => break
+    }
+  }
+  if idx >= len {
+    return None
+  }
+  let children = match inlines[idx] {
+    @ir.Inline::Strong(c) => c
+    _ => return None
+  }
+  let raw_strong = inlines_to_plain_text(children)
+  match strip_required_single_trailing_punct(raw_strong) {
+    Some(key) =>
+      return Some((key, collect_remaining_inlines(inlines, idx + 1, None)))
+    None => ()
+  }
+  let trimmed_strong = trim_ws(raw_strong)
+  if trimmed_strong.is_empty() || ends_with_slot_punct(trimmed_strong) {
+    return None
+  }
+  if idx + 1 < len {
+    match inlines[idx + 1] {
+      @ir.Inline::Text(text) =>
+        match strip_required_single_leading_punct(text) {
+          Some(after_delim) =>
+            return Some(
+              (
+                trimmed_strong,
+                collect_remaining_inlines(inlines, idx + 2, Some(after_delim)),
+              ),
+            )
+          None => ()
+        }
+      _ => ()
+    }
+  }
+  if has_children && has_only_whitespace_inlines(inlines, idx + 1) {
+    return Some((trimmed_strong, []))
+  }
+  None
 }
 
 ///|
@@ -814,7 +971,7 @@ fn extract_bold_lead_slots(
   slots : SlotBuckets,
 ) -> Unit {
   for item in items {
-    match split_leading_bold_key(item.inlines) {
+    match split_leading_bold_key(item.inlines, !item.children.is_empty()) {
       None => ()
       Some((key, remaining)) =>
         match classify_slot_key(key) {

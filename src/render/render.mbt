@@ -87,24 +87,23 @@ fn status_css_class(status : @ir.AdrStatus) -> String {
 }
 
 ///|
-fn render_meta_group(
+fn render_chip_group(
   buf : StringBuilder,
   aria_label : String,
   group_label : String,
   chip_class : String,
   items : Array[String],
   as_adr_ref : Bool,
+  show_label~ : Bool = true,
 ) -> Unit {
-  if items.is_empty() {
-    return
-  }
-  buf.write_string(
-    "<span class=\"ev-meta-sep\" aria-hidden=\"true\">·</span><span class=\"ev-chip-group\" aria-label=\"",
-  )
+  buf.write_string("<span class=\"ev-chip-group\" aria-label=\"")
   write_escaped_attr(buf, aria_label)
-  buf.write_string("\"><span class=\"ev-chip-label\">")
-  write_escaped_text(buf, group_label)
-  buf.write_string(":</span> ")
+  buf.write_string("\">")
+  if show_label {
+    buf.write_string("<span class=\"ev-chip-label\">")
+    write_escaped_text(buf, group_label)
+    buf.write_string(":</span> ")
+  }
   for i, item in items {
     if i > 0 {
       buf.write_string(", ")
@@ -122,6 +121,60 @@ fn render_meta_group(
     buf.write_string("</span>")
   }
   buf.write_string("</span>")
+}
+
+///|
+fn render_meta_group(
+  buf : StringBuilder,
+  aria_label : String,
+  group_label : String,
+  chip_class : String,
+  items : Array[String],
+  as_adr_ref : Bool,
+) -> Unit {
+  if items.is_empty() {
+    return
+  }
+  buf.write_string("<span class=\"ev-meta-sep\" aria-hidden=\"true\">·</span>")
+  render_chip_group(buf, aria_label, group_label, chip_class, items, as_adr_ref)
+}
+
+///|
+fn render_compact_meta_group(
+  buf : StringBuilder,
+  aria_label : String,
+  group_label : String,
+  chip_class : String,
+  items : Array[String],
+  expand_all : Bool,
+) -> Unit {
+  if items.is_empty() {
+    return
+  }
+  if items.length() <= 6 {
+    render_meta_group(buf, aria_label, group_label, chip_class, items, true)
+    return
+  }
+  buf.write_string("<span class=\"ev-meta-sep\" aria-hidden=\"true\">·</span>")
+  if expand_all {
+    buf.write_string("<details class=\"ev-meta-more\" open><summary>")
+  } else {
+    buf.write_string("<details class=\"ev-meta-more\"><summary>")
+  }
+  write_escaped_text(buf, group_label)
+  buf.write_string(": ")
+  buf.write_string(items.length().to_string())
+  buf.write_string(" ADRs</summary>")
+  render_chip_group(
+    buf,
+    aria_label,
+    group_label,
+    chip_class,
+    items,
+    true,
+    show_label=false,
+  )
+  buf.write_string("</details>")
 }
 
 ///|
@@ -144,10 +197,11 @@ fn render_telemetry_item(
 }
 
 ///|
-fn render_header(
+fn render_header_with_options(
   buf : StringBuilder,
   doc : @ir.DocumentIR,
   ref_count : Int32,
+  expand_all : Bool,
 ) -> Unit {
   let fm = doc.frontmatter
   let total_unknowns = doc.unknown_items.length() + doc.audit.unknown_cell_count
@@ -176,21 +230,21 @@ fn render_header(
     false,
   )
   render_meta_group(buf, "Tags", "Tags", "ev-chip-tag", fm.tags, false)
-  render_meta_group(
+  render_compact_meta_group(
     buf,
     "Depends on",
     "Depends on",
     "ev-chip-ref",
     fm.depends_on,
-    true,
+    expand_all,
   )
-  render_meta_group(
+  render_compact_meta_group(
     buf,
     "Supersedes",
     "Supersedes",
     "ev-chip-ref ev-chip-supersedes",
     fm.supersedes,
-    true,
+    expand_all,
   )
   buf.write_string("</div><p class=\"ev-telemetry\">")
   render_telemetry_item(buf, "Unknowns", total_unknowns, false)
@@ -232,51 +286,47 @@ fn render_tldr(
   state : RenderState,
 ) -> Unit {
   let total_unknowns = doc.unknown_items.length() + doc.audit.unknown_cell_count
-  let has_unknowns = total_unknowns > 0 || !doc.unknowns.is_empty()
-  let card_cls = if has_unknowns {
-    "ev-card ev-unknowns-card ev-unknowns-active"
-  } else {
-    "ev-card ev-unknowns-card ev-unknowns-clear"
+  let has_unknowns = total_unknowns > 0
+  let has_verdict = !doc.compares.is_empty()
+  let has_revisit = !doc.revisit_thresholds.is_empty()
+  if !has_unknowns && !has_verdict && !has_revisit {
+    return
   }
 
   buf.write_string(
     "<section class=\"ev-tldr\" aria-label=\"Decision Summary\"><div class=\"ev-tldr-grid\">",
   )
 
-  // Card 1: High-salience Unknowns summary
-  buf.write_string("<div class=\"")
-  buf.write_string(card_cls)
-  buf.write_string(
-    "\"><div class=\"ev-card-header\"><h3 class=\"ev-card-title\">Unknowns</h3><span class=\"ev-count-badge\">",
-  )
-  buf.write_string(total_unknowns.to_string())
-  buf.write_string("</span></div><div class=\"ev-card-body\">")
-
-  if !doc.unknowns.is_empty() {
-    for block in doc.unknowns {
-      render_block(buf, block, state, false, false)
-    }
-    render_unknown_cells_note(buf, doc.audit.unknown_cell_count)
-  } else if !doc.unknown_items.is_empty() {
-    buf.write_string("<ul class=\"ev-list\">")
-    for item in doc.unknown_items {
-      buf.write_string("<li>")
-      write_escaped_text(buf, item)
-      buf.write_string("</li>")
-    }
-    buf.write_string("</ul>")
-    render_unknown_cells_note(buf, doc.audit.unknown_cell_count)
-  } else if doc.audit.unknown_cell_count > 0 {
-    render_unknown_cells_note(buf, doc.audit.unknown_cell_count)
-  } else {
+  // Card 1: High-salience Unknowns summary (emitted only when unknowns > 0)
+  if has_unknowns {
     buf.write_string(
-      "<p class=\"ev-empty-notice\">No explicit unknowns recorded.</p>",
+      "<div class=\"ev-card ev-unknowns-card ev-unknowns-active\"><div class=\"ev-card-header\"><h3 class=\"ev-card-title\">Unknowns</h3><span class=\"ev-count-badge\">",
     )
+    buf.write_string(total_unknowns.to_string())
+    buf.write_string("</span></div><div class=\"ev-card-body\">")
+
+    if !doc.unknowns.is_empty() {
+      for block in doc.unknowns {
+        render_block(buf, block, state, false, false)
+      }
+      render_unknown_cells_note(buf, doc.audit.unknown_cell_count)
+    } else if !doc.unknown_items.is_empty() {
+      buf.write_string("<ul class=\"ev-list\">")
+      for item in doc.unknown_items {
+        buf.write_string("<li>")
+        write_escaped_text(buf, item)
+        buf.write_string("</li>")
+      }
+      buf.write_string("</ul>")
+      render_unknown_cells_note(buf, doc.audit.unknown_cell_count)
+    } else {
+      render_unknown_cells_note(buf, doc.audit.unknown_cell_count)
+    }
+    buf.write_string("</div></div>")
   }
-  buf.write_string("</div></div>")
 
   // Card 2: Compact verdict summary when ev-compare matrices exist
-  if !doc.compares.is_empty() {
+  if has_verdict {
     buf.write_string(
       "<div class=\"ev-card ev-verdict-card\"><div class=\"ev-card-header\"><h3 class=\"ev-card-title\">Verdict</h3>",
     )
@@ -328,7 +378,7 @@ fn render_tldr(
   }
 
   // Card 3: Compact Revisit Threshold summary when present
-  if !doc.revisit_thresholds.is_empty() {
+  if has_revisit {
     buf.write_string(
       "<div class=\"ev-card ev-revisit-card\"><div class=\"ev-card-header\"><h3 class=\"ev-card-title\">Revisit Threshold</h3></div><div class=\"ev-card-body\">",
     )
@@ -396,9 +446,90 @@ fn index_metrics_blocks(
 }
 
 ///|
-fn render_inline_section(
+priv struct RailSection {
+  anchor_id : String
+  section_index : Int32
+  heading : String
+  h3_headings : Array[String]
+}
+
+///|
+fn collect_h3_headings(blocks : Array[@ir.Block], out : Array[String]) -> Unit {
+  for block in blocks {
+    match block {
+      @ir.Block::Heading(level~, text~, raw_text~) =>
+        if level == 3 {
+          let label = if text.is_empty() {
+            raw_text
+          } else {
+            inlines_plain_string(text)
+          }
+          out.push(label)
+        }
+      @ir.Block::BulletList(items) | @ir.Block::OrderedList(items) =>
+        for item in items {
+          collect_h3_headings(item.children, out)
+        }
+      _ => ()
+    }
+  }
+}
+
+///|
+fn push_rail_section(
+  rail : Array[RailSection],
+  sec : @ir.Section,
+  section_index : Int32,
+) -> Unit {
+  let h3_headings : Array[String] = []
+  collect_h3_headings(sec.blocks, h3_headings)
+  rail.push({
+    anchor_id: section_anchor_id(section_index),
+    section_index,
+    heading: sec.heading,
+    h3_headings,
+  })
+}
+
+///|
+fn render_rail(buf : StringBuilder, rail : Array[RailSection]) -> Unit {
+  let mut total_links : Int32 = 0
+  for entry in rail {
+    total_links += 1 + entry.h3_headings.length()
+  }
+  if total_links < 2 {
+    return
+  }
+  buf.write_string(
+    "<nav class=\"ev-rail\" aria-label=\"On this lens\"><p class=\"ev-rail-title\">On this lens</p><ol class=\"ev-rail-list\">",
+  )
+  for entry in rail {
+    buf.write_string("<li><a href=\"#")
+    buf.write_string(entry.anchor_id)
+    buf.write_string("\">")
+    write_escaped_text(buf, entry.heading)
+    buf.write_string("</a>")
+    if !entry.h3_headings.is_empty() {
+      buf.write_string("<ol>")
+      for h_idx, h_text in entry.h3_headings {
+        buf.write_string("<li><a href=\"#")
+        buf.write_string(heading_anchor_id(entry.section_index, h_idx + 1))
+        buf.write_string("\">")
+        write_escaped_text(buf, h_text)
+        buf.write_string("</a></li>")
+      }
+      buf.write_string("</ol>")
+    }
+    buf.write_string("</li>")
+  }
+  buf.write_string("</ol></nav>")
+}
+
+///|
+fn render_inline_section_anchored(
   buf : StringBuilder,
   sec : @ir.Section,
+  section_index : Int32,
   state : RenderState,
   extra_cls : String,
   omit_hoisted_compare_ref~ : Bool = false,
@@ -408,15 +539,32 @@ fn render_inline_section(
     buf.write_char(' ')
     buf.write_string(extra_cls)
   }
-  buf.write_string("\"><h3 class=\"ev-lens-section-heading\">")
+  buf.write_string("\"><h3 class=\"ev-lens-section-heading\"")
+  if section_index > 0 {
+    buf.write_string(" id=\"")
+    buf.write_string(section_anchor_id(section_index))
+    buf.write_char('"')
+  }
+  buf.write_char('>')
   write_escaped_text(buf, sec.heading)
   buf.write_string("</h3>")
   if sec.blocks.is_empty() {
     buf.write_string("<p class=\"ev-empty-notice\">No details recorded.</p>")
   } else {
     buf.write_string("<div class=\"ev-lens-section-body\">")
-    for block in sec.blocks {
-      render_block(buf, block, state, true, omit_hoisted_compare_ref)
+    if section_index > 0 {
+      render_section_blocks_with_anchors(
+        buf,
+        sec.blocks,
+        section_index,
+        state,
+        true,
+        omit_hoisted_compare_ref,
+      )
+    } else {
+      for block in sec.blocks {
+        render_block(buf, block, state, true, omit_hoisted_compare_ref)
+      }
     }
     buf.write_string("</div>")
   }
@@ -427,12 +575,30 @@ fn render_inline_section(
 fn render_lens_overview(
   buf : StringBuilder,
   doc : @ir.DocumentIR,
+  dep_ref_count : Int32,
+  has_lens_2 : Bool,
+  has_lens_3 : Bool,
+  has_lens_4 : Bool,
   state : RenderState,
 ) -> Unit {
+  let rail : Array[RailSection] = []
+  let dmap_entries = collect_decision_map(doc)
   buf.write_string(
-    "<section class=\"ev-panel ev-panel-1\" id=\"ev-panel-1\" aria-labelledby=\"ev-tab-1\"><h2 class=\"ev-panel-heading\">Overview &amp; Flow</h2>",
+    "<section class=\"ev-panel ev-panel-1\" id=\"ev-panel-1\" aria-labelledby=\"ev-tab-1\"><h2 class=\"ev-panel-heading\">Overview &amp; Flow</h2><div class=\"ev-lens-layout\"><div class=\"ev-lens-main\">",
+  )
+  render_kpi_strip(
+    buf, doc, dmap_entries, dep_ref_count, has_lens_2, has_lens_3, has_lens_4,
   )
   render_tldr(buf, doc, state)
+  if !dmap_entries.is_empty() {
+    rail.push({
+      anchor_id: "ev-dmap",
+      section_index: 0,
+      heading: "Decision map",
+      h3_headings: [],
+    })
+    render_decision_map(buf, dmap_entries)
+  }
 
   let has_decision = has_section_kind(doc, @ir.SectionKind::Decision)
   let inline_flows : Map[String, Array[@ir.FlowBlock]] = Map([])
@@ -478,25 +644,32 @@ fn render_lens_overview(
   }
 
   let mut rendered_any_decision = false
-  for sec in doc.sections {
+  for idx, sec in doc.sections {
+    let sec_num = idx + 1
     match sec.kind {
       @ir.SectionKind::Status =>
         if !sec.blocks.is_empty() {
-          render_inline_section(buf, sec, state, "ev-status-strip")
+          push_rail_section(rail, sec, sec_num)
+          render_inline_section_anchored(
+            buf, sec, sec_num, state, "ev-status-strip",
+          )
         }
       @ir.SectionKind::Decision => {
         rendered_any_decision = true
-        render_inline_section(buf, sec, state, "")
+        push_rail_section(rail, sec, sec_num)
+        render_inline_section_anchored(buf, sec, sec_num, state, "")
       }
       _ => ()
     }
   }
   if !rendered_any_decision {
     let mut rendered_other = false
-    for sec in doc.sections {
+    for idx, sec in doc.sections {
       if is_other_section(sec) {
+        let sec_num = idx + 1
         rendered_other = true
-        render_inline_section(buf, sec, state, "")
+        push_rail_section(rail, sec, sec_num)
+        render_inline_section_anchored(buf, sec, sec_num, state, "")
       }
     }
     if !rendered_other && !doc.sections.is_empty() {
@@ -505,7 +678,9 @@ fn render_lens_overview(
       )
     }
   }
-  buf.write_string("</section>")
+  buf.write_string("</div>")
+  render_rail(buf, rail)
+  buf.write_string("</div></section>")
 }
 
 ///|
@@ -514,8 +689,9 @@ fn render_lens_alternatives(
   doc : @ir.DocumentIR,
   state : RenderState,
 ) -> Unit {
+  let rail : Array[RailSection] = []
   buf.write_string(
-    "<section class=\"ev-panel ev-panel-2\" id=\"ev-panel-2\" aria-labelledby=\"ev-tab-2\"><h2 class=\"ev-panel-heading\">Alternatives</h2>",
+    "<section class=\"ev-panel ev-panel-2\" id=\"ev-panel-2\" aria-labelledby=\"ev-tab-2\"><h2 class=\"ev-panel-heading\">Alternatives</h2><div class=\"ev-lens-layout\"><div class=\"ev-lens-main\">",
   )
   if !doc.compares.is_empty() {
     buf.write_string("<div class=\"ev-compare-stack\">")
@@ -524,12 +700,16 @@ fn render_lens_alternatives(
     }
     buf.write_string("</div>")
   }
-  for sec in doc.sections {
+  for idx, sec in doc.sections {
     if sec.kind == @ir.SectionKind::Alternatives {
-      render_inline_section(buf, sec, state, "", omit_hoisted_compare_ref=true)
+      let sec_num = idx + 1
+      push_rail_section(rail, sec, sec_num)
+      render_alternatives_section(buf, sec, sec_num, state)
     }
   }
-  buf.write_string("</section>")
+  buf.write_string("</div>")
+  render_rail(buf, rail)
+  buf.write_string("</div></section>")
 }
 
 ///|
@@ -554,6 +734,7 @@ fn render_lens_tradeoffs(
   options : @ir.RenderOptions,
   state : RenderState,
 ) -> Unit {
+  let rail : Array[RailSection] = []
   let has_structured = !doc.pros.is_empty() ||
     !doc.cons_tradeoffs.is_empty() ||
     !doc.risks.is_empty() ||
@@ -562,18 +743,14 @@ fn render_lens_tradeoffs(
     !doc.revisit_thresholds.is_empty()
 
   buf.write_string(
-    "<section class=\"ev-panel ev-panel-3\" id=\"ev-panel-3\" aria-labelledby=\"ev-tab-3\">",
+    "<section class=\"ev-panel ev-panel-3\" id=\"ev-panel-3\" aria-labelledby=\"ev-tab-3\"><h2 class=\"ev-panel-heading\">Tradeoffs &amp; Unknowns</h2><div class=\"ev-lens-layout\"><div class=\"ev-lens-main\">",
   )
   if has_structured {
+    // Keep the checkbox as a direct preceding sibling of toolbar and quad-grid
+    // so pure-CSS general-sibling selectors drive the spotlight toggle.
     buf.write_string(
       "<input type=\"checkbox\" id=\"ev-spotlight-unknowns\" class=\"ev-spotlight-input\">",
     )
-  }
-  buf.write_string(
-    "<h2 class=\"ev-panel-heading\">Tradeoffs &amp; Unknowns</h2>",
-  )
-
-  if has_structured {
     buf.write_string(
       "<div class=\"ev-panel-toolbar\"><p class=\"ev-panel-note\">Compare gains, losses, accepted risks, and open verification gates.</p><label for=\"ev-spotlight-unknowns\" class=\"ev-spotlight-toggle\"><span class=\"ev-switch-track\" aria-hidden=\"true\"><span class=\"ev-switch-thumb\"></span></span><span>Spotlight unknowns &amp; gates</span></label></div>",
     )
@@ -638,30 +815,43 @@ fn render_lens_tradeoffs(
     }
     buf.write_string("</div></div></div>")
 
-    for sec in doc.sections {
+    for idx, sec in doc.sections {
       if sec.kind == @ir.SectionKind::Consequences && !sec.blocks.is_empty() {
+        let sec_num = idx + 1
+        push_rail_section(rail, sec, sec_num)
         if options.expand_all {
           buf.write_string("<details class=\"ev-conseq-full\" open>")
         } else {
           buf.write_string("<details class=\"ev-conseq-full\">")
         }
-        buf.write_string("<summary class=\"ev-conseq-summary\">Full prose: ")
+        buf.write_string("<summary class=\"ev-conseq-summary\" id=\"")
+        buf.write_string(section_anchor_id(sec_num))
+        buf.write_string("\">Full prose: ")
         write_escaped_text(buf, sec.heading)
         buf.write_string("</summary><div class=\"ev-section-body\">")
-        for block in sec.blocks {
-          render_block(buf, block, state, true, false)
-        }
+        render_section_blocks_with_anchors(
+          buf,
+          sec.blocks,
+          sec_num,
+          state,
+          true,
+          false,
+        )
         buf.write_string("</div></details>")
       }
     }
   } else {
-    for sec in doc.sections {
+    for idx, sec in doc.sections {
       if sec.kind == @ir.SectionKind::Consequences {
-        render_inline_section(buf, sec, state, "")
+        let sec_num = idx + 1
+        push_rail_section(rail, sec, sec_num)
+        render_inline_section_anchored(buf, sec, sec_num, state, "")
       }
     }
   }
-  buf.write_string("</section>")
+  buf.write_string("</div>")
+  render_rail(buf, rail)
+  buf.write_string("</div></section>")
 }
 
 ///|
@@ -670,8 +860,9 @@ fn render_lens_evidence(
   doc : @ir.DocumentIR,
   state : RenderState,
 ) -> Unit {
+  let rail : Array[RailSection] = []
   buf.write_string(
-    "<section class=\"ev-panel ev-panel-4\" id=\"ev-panel-4\" aria-labelledby=\"ev-tab-4\"><h2 class=\"ev-panel-heading\">Evidence &amp; Context</h2>",
+    "<section class=\"ev-panel ev-panel-4\" id=\"ev-panel-4\" aria-labelledby=\"ev-tab-4\"><h2 class=\"ev-panel-heading\">Evidence &amp; Context</h2><div class=\"ev-lens-layout\"><div class=\"ev-lens-main\">",
   )
   let inline_metrics : Map[String, Array[@ir.MetricsBlock]] = Map([])
   if !doc.metrics.is_empty() {
@@ -696,17 +887,23 @@ fn render_lens_evidence(
     }
     buf.write_string("</div>")
   }
-  for sec in doc.sections {
+  for idx, sec in doc.sections {
     if sec.kind == @ir.SectionKind::Evidence {
-      render_inline_section(buf, sec, state, "")
+      let sec_num = idx + 1
+      push_rail_section(rail, sec, sec_num)
+      render_evidence_section(buf, sec, sec_num, state)
     }
   }
-  for sec in doc.sections {
+  for idx, sec in doc.sections {
     if sec.kind == @ir.SectionKind::Context {
-      render_inline_section(buf, sec, state, "")
+      let sec_num = idx + 1
+      push_rail_section(rail, sec, sec_num)
+      render_inline_section_anchored(buf, sec, sec_num, state, "")
     }
   }
-  buf.write_string("</section>")
+  buf.write_string("</div>")
+  render_rail(buf, rail)
+  buf.write_string("</div></section>")
 }
 
 ///|
@@ -761,13 +958,17 @@ fn render_lens_graph_and_archive(
   options : @ir.RenderOptions,
   state : RenderState,
 ) -> Unit {
+  let rail : Array[RailSection] = []
   buf.write_string(
-    "<section class=\"ev-panel ev-panel-5\" id=\"ev-panel-5\" aria-labelledby=\"ev-tab-5\"><h2 class=\"ev-panel-heading\">Graph &amp; Full Text</h2>",
+    "<section class=\"ev-panel ev-panel-5\" id=\"ev-panel-5\" aria-labelledby=\"ev-tab-5\"><h2 class=\"ev-panel-heading\">Graph &amp; Full Text</h2><div class=\"ev-lens-layout\"><div class=\"ev-lens-main\">",
   )
   render_dep_graph(buf, doc, refs, state)
-  for sec in doc.sections {
+  let edge_roles = build_frontmatter_edge_roles(doc)
+  for idx, sec in doc.sections {
     if sec.kind == @ir.SectionKind::Related {
-      render_inline_section(buf, sec, state, "")
+      let sec_num = idx + 1
+      push_rail_section(rail, sec, sec_num)
+      render_related_section(buf, sec, sec_num, edge_roles, state)
     }
   }
   render_sections_archive(buf, doc, options, state)
@@ -776,7 +977,9 @@ fn render_lens_graph_and_archive(
       "<p class=\"ev-empty-notice\">No related ADR references or sections recorded.</p>",
     )
   }
-  buf.write_string("</section>")
+  buf.write_string("</div>")
+  render_rail(buf, rail)
+  buf.write_string("</div></section>")
 }
 
 ///|
@@ -856,7 +1059,7 @@ pub fn render_html(doc : @ir.DocumentIR, options : @ir.RenderOptions) -> String 
   }
   write_lens_radio(buf, "ev-lens-5", false)
 
-  render_header(buf, doc, dep_refs.length())
+  render_header_with_options(buf, doc, dep_refs.length(), options.expand_all)
 
   buf.write_string(
     "<div class=\"ev-lens-bar-wrap\"><nav class=\"ev-lens-bar\" aria-label=\"Review lenses\">",
@@ -877,7 +1080,15 @@ pub fn render_html(doc : @ir.DocumentIR, options : @ir.RenderOptions) -> String 
   buf.write_string(
     "<main class=\"ev-main ev-lens-panels\"><div class=\"ev-workpane\">",
   )
-  render_lens_overview(buf, doc, state)
+  render_lens_overview(
+    buf,
+    doc,
+    dep_refs.length(),
+    has_lens_2,
+    has_lens_3,
+    has_lens_4,
+    state,
+  )
   if has_lens_2 {
     render_lens_alternatives(buf, doc, state)
   }

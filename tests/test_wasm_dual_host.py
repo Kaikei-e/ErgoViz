@@ -1103,10 +1103,14 @@ def test_unknowns_placeholder_clear_and_table_nonzero_badge_dual_host(
         expand_all=False,
     )
     clear_body = extract_html_body(clear_html)
-    assert "ev-unknowns-clear" in clear_body
+    assert "ev-unknowns-clear" not in clear_body
     assert "ev-unknowns-active" not in clear_body
-    assert '<span class="ev-count-badge">0</span>' in clear_body
-    assert "No explicit unknowns recorded." in clear_body
+    assert (
+        '<label class="ev-kpi ev-kpi-unknowns" for="ev-lens-3">'
+        '<span class="ev-kpi-value">0</span>'
+        '<span class="ev-kpi-label">Unknowns</span></label>'
+    ) in clear_body
+    assert "ev-kpi-alert" not in clear_body
 
     table_doc = (
         "---\n"
@@ -2641,3 +2645,37 @@ def test_adr9_flow_and_metrics_plane1_fail_closed_dual_host(
     assert all(d["plane"] == "plane1" for d in diags)
     codes = {d["code"] for d in diags}
     assert expected_code in codes, f"Expected {expected_code} in {codes} ({diags})"
+
+
+def test_light_only_color_contract_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path
+) -> None:
+    sample_bytes = (REPO_ROOT / "fixtures" / "readme-sample-adr.md").read_bytes()
+    html_bytes = compile_dual_host(
+        toolchain, wasm_binary, sample_bytes, flags=0, expected_exit=0
+    )
+    html = verify_html_security_contract(html_bytes, expand_all=False)
+    style_start = html.index("<style>") + len("<style>")
+    style_end = html.index("</style>", style_start)
+    css = html[style_start:style_end]
+    assert "color-scheme: light;" in css
+    assert "color-scheme: light dark" not in css.lower()
+    assert "prefers-color-scheme" not in css.lower()
+    for token in (
+        "#0d2621",
+        "#13352e",
+        "#eef2f0",
+        "#f5f8f6",
+        "#d4ded9",
+        "#42544f",
+        "#0f766e",
+        "#eef8f5",
+        "#b45309",
+        "#fef7e8",
+        "#be123c",
+        "#fdf2f4",
+        "#5b6f68",
+    ):
+        assert token in css, f"Missing expected palette token: {token}"
+    for removed in ("#166534", "#cfd8d5", "#f0fdfa", "#fffbeb", "#fff1f2", "#475854"):
+        assert removed not in css, f"Unexpected legacy token still present: {removed}"

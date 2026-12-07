@@ -2,6 +2,7 @@ import {
   "kaikei-e/ergoviz/ir",
   "kaikei-e/ergoviz/crypto",
   "kaikei-e/ergoviz/layout",
+  "kaikei-e/ergoviz/outline",
 }
 
 import {

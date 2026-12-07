@@ -1,0 +1,104 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "kaikei-e/ergoviz/outline"
+
+import {
+  "kaikei-e/ergoviz/ir",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn citation_counts(Array[@ir.Block]) -> (Int32, Int32)
+
+pub fn decision_items(Array[@ir.Block]) -> Array[DecisionItem]
+
+pub fn evidence_groups(Array[@ir.Block]) -> Array[EvidenceGroup]
+
+pub fn is_code_citation(String) -> Bool
+
+pub fn option_lists(Array[@ir.Block]) -> Array[OptionList]
+
+pub fn ref_table(Array[@ir.Block]) -> RefTable?
+
+pub fn split_lead(@ir.ListItem) -> LeadSplit?
+
+pub fn verdict_of(Array[@ir.Inline], Array[@ir.Inline]) -> (Verdict, Array[@ir.Inline], Array[@ir.Inline])
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AnchorRef {
+  Heading(Int32)
+  ListItem(Int32, Int32)
+}
+pub impl Show for AnchorRef
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DecisionItem {
+  anchor : AnchorRef
+  title : String
+  item_count : Int32
+  refs : Array[String]
+  code_count : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EvidenceGroup {
+  anchor : AnchorRef
+  title : String
+  item_count : Int32
+  code_refs : Int32
+  links : Int32
+  adr_refs : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LeadSplit {
+  key : String
+  lead : Array[@ir.Inline]
+  rest : Array[@ir.Inline]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OptionItem {
+  index : Int32
+  title : Array[@ir.Inline]
+  verdict : Verdict
+  rest : Array[@ir.Inline]
+  children : Array[@ir.Block]
+  sub_options : Array[OptionItem]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OptionList {
+  block_index : Int32
+  ordered : Bool
+  items : Array[OptionItem]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RefRow {
+  anchor : AnchorRef
+  ids : Array[String]
+  qualifier : String
+  description : Array[@ir.Inline]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RefTable {
+  block_index : Int32
+  rows : Array[RefRow]
+  leftovers : Array[Int32]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Verdict {
+  Rejected
+  Adopted
+  Unmarked
+}
+pub impl Show for Verdict
+
+// Type aliases
+
+// Traits

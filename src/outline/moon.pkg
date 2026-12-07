@@ -1,0 +1,8 @@
+// Pure MoonBit Markdown structural outline extraction package (zero external deps).
+import {
+  "kaikei-e/ergoviz/ir",
+}
+
+import {
+  "kaikei-e/ergoviz/ir",
+} for "test"

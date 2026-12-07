@@ -1659,3 +1659,255 @@ test "parse_and_validate_with_schema bounds diagnostic summaries for large schem
       }
   }
 }
+
+///|
+test "parse_and_validate extracts bold-lead slots for delimiter-inside, delimiter-outside, and bare-with-children forms" {
+  let doc_str =
+    #|---
+    #|title: Bold-lead slot forms
+    #|date: 2026-07-01
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|---
+    #|## Status
+    #|Proposed
+    #|## Context
+    #|Context overview.
+    #|## Decision
+    #|Keep deterministic single-pass slot extraction.
+    #|## Consequences
+    #|- **得るもの：** 決定論的出力
+    #|- **Pros**: Zero runtime dependencies
+    #|- **得るもの**：単一ファイル配布
+    #|- **Pros**
+    #|  - Bare child gain A
+    #|  - Bare child gain B
+    #|- **Cons**: `wasm` binary grows slightly
+    #|- **Risks**. Manual migration step
+    #|- **Accepted Risks**
+    #|  - Bare child risk
+    #|- **見直し条件**。処理時間が 200ms を超えた場合
+    #|- **今後の検証ゲート**
+    #|  - ベンチマーク比較
+    #|- **未確認。** 印刷時の改ページ
+    #|- **未確認事項**：
+    #|  - 大規模表の描画確認
+  match @validate.parse_and_validate(doc_str) {
+    Err(diags) => fail("Expected Ok, got \{@ir.diagnostics_to_json(diags)}")
+    Ok(doc) => {
+      assert_eq(doc.pros, [
+        @ir.Block::Paragraph([@ir.Inline::Text("決定論的出力")]),
+        @ir.Block::Paragraph([@ir.Inline::Text("Zero runtime dependencies")]),
+        @ir.Block::Paragraph([@ir.Inline::Text("単一ファイル配布")]),
+        @ir.Block::BulletList([
+          @ir.ListItem::simple([@ir.Inline::Text("Bare child gain A")]),
+          @ir.ListItem::simple([@ir.Inline::Text("Bare child gain B")]),
+        ]),
+      ])
+      assert_eq(doc.cons_tradeoffs, [
+        @ir.Block::Paragraph([
+          @ir.Inline::Code("wasm"),
+          @ir.Inline::Text(" binary grows slightly"),
+        ]),
+      ])
+      assert_eq(doc.risks, [
+        @ir.Block::Paragraph([@ir.Inline::Text("Manual migration step")]),
+        @ir.Block::BulletList([
+          @ir.ListItem::simple([@ir.Inline::Text("Bare child risk")]),
+        ]),
+      ])
+      assert_eq(doc.revisit_thresholds, [
+        @ir.Block::Paragraph([
+          @ir.Inline::Text("処理時間が 200ms を超えた場合"),
+        ]),
+        @ir.Block::BulletList([
+          @ir.ListItem::simple([@ir.Inline::Text("ベンチマーク比較")]),
+        ]),
+      ])
+      assert_eq(doc.unknown_items, [
+        "印刷時の改ページ", "大規模表の描画確認",
+      ])
+      assert_eq(doc.unknowns.length(), 2)
+      assert_eq(doc.audit.has_cons_tradeoffs, true)
+    }
+  }
+}
+
+///|
+test "parse_and_validate applies boundary-prefix matching and rejects non-boundary or substring slot keys" {
+  let doc_str =
+    #|---
+    #|title: Boundary-prefix slot matching
+    #|date: 2026-07-01
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|---
+    #|## Status
+    #|Proposed
+    #|## Context
+    #|Synthetic ADR for boundary-prefix matching.
+    #|## Decision
+    #|Match allowlist prefixes only on explicit boundary characters.
+    #|## Consequences
+    #|- **失うもの・書き換えコスト**：既存テンプレートの修正が必要
+    #|- **トレードオフ／制約**：静的出力のみ対応
+    #|- **Cons overview**: Extra build validation step
+    #|- **Cons / Tradeoffs**: Longest exact term wins
+    #|- **引き受けるリスクと後続への先送り**：外部拡張は未対応
+    #|- **引き受けるリスクと今後の検証ゲート**：遅延計測は次回に実施
+    #|- **得るもの、副次効果**：テストの再現性向上
+    #|- **Pros/Gains**: Compact HTML output
+    #|- **決定を覆す条件（運用）**：メモリ上限の超過時
+    #|- **Unknowns (Perf)**: Cold start latency
+    #|- **得るものリスト**：非境界文字リのため不一致
+    #|- **プロジェクトのリスク**：先頭一致ではないため不一致
+    #|- **得るもの**
+    #|- **得るもの** 余分な本文あり
+    #|  - 子項目があっても単独形ではない
+    #|- **Pros** : space before colon is not delimiter-outside
+    #|- **Cons**:: doubled outside colon is rejected
+    #|- **Unknowns。。**：doubled inside period is rejected
+  match @validate.parse_and_validate(doc_str) {
+    Err(diags) => fail("Expected Ok, got \{@ir.diagnostics_to_json(diags)}")
+    Ok(doc) => {
+      assert_eq(doc.pros, [
+        @ir.Block::Paragraph([@ir.Inline::Text("テストの再現性向上")]),
+        @ir.Block::Paragraph([@ir.Inline::Text("Compact HTML output")]),
+      ])
+      assert_eq(doc.cons_tradeoffs, [
+        @ir.Block::Paragraph([
+          @ir.Inline::Text("既存テンプレートの修正が必要"),
+        ]),
+        @ir.Block::Paragraph([@ir.Inline::Text("静的出力のみ対応")]),
+        @ir.Block::Paragraph([@ir.Inline::Text("Extra build validation step")]),
+        @ir.Block::Paragraph([@ir.Inline::Text("Longest exact term wins")]),
+      ])
+      assert_eq(doc.risks, [
+        @ir.Block::Paragraph([@ir.Inline::Text("外部拡張は未対応")]),
+        @ir.Block::Paragraph([
+          @ir.Inline::Text("遅延計測は次回に実施"),
+        ]),
+      ])
+      assert_eq(doc.revisit_thresholds, [
+        @ir.Block::Paragraph([@ir.Inline::Text("メモリ上限の超過時")]),
+      ])
+      assert_eq(doc.unknown_items, ["Cold start latency"])
+      assert_eq(doc.audit.has_cons_tradeoffs, true)
+    }
+  }
+}
+
+///|
+test "parse_and_validate recognizes new Unknowns terms with preserved section scoping and placeholder filtering" {
+  let doc_str =
+    #|---
+    #|title: New Unknowns terms and scoping
+    #|date: 2026-07-01
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|---
+    #|## Status
+    #|Proposed
+    #|## Context
+    #|- **未決事項**：キャッシュ上限の決定
+    #|- **確かめていない範囲**：巨大文書でのメモリ消費
+    #|- **得るもの**：Context 配下は Pros に昇格しない
+    #|- **未決事項**：なし
+    #|## Decision
+    #|- **未決事項**：Decision 配下は Unknowns に昇格しない
+    #|## Consequences
+    #|- **未決事項・運用**：ログ保管期間
+    #|- **確かめていない範囲（端末）**
+    #|  - モバイル印刷レイアウト
+    #|- **未決事項**：キャッシュ上限の決定
+    #|- **得るもの**：なし
+    #|- **失うもの**：-
+    #|- **Risks**: none
+    #|- **Unknowns**: N/A
+  match @validate.parse_and_validate(doc_str) {
+    Err(diags) => fail("Expected Ok, got \{@ir.diagnostics_to_json(diags)}")
+    Ok(doc) => {
+      assert_eq(doc.unknown_items, [
+        "キャッシュ上限の決定", "巨大文書でのメモリ消費", "ログ保管期間",
+        "モバイル印刷レイアウト",
+      ])
+      assert_eq(doc.unknowns.length(), 4)
+      assert_eq(doc.pros, [])
+      assert_eq(doc.cons_tradeoffs, [])
+      assert_eq(doc.risks, [])
+      assert_eq(doc.revisit_thresholds, [])
+      assert_eq(doc.audit.has_cons_tradeoffs, false)
+    }
+  }
+}
+
+///|
+test "parse_and_validate sets Plane 2 has_cons_tradeoffs for delimiter-outside, bare, and prefix-matched Cons leads" {
+  let prefix =
+    #|---
+    #|title: Plane 2 Cons detection via bold leads
+    #|date: 2026-07-01
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|---
+    #|## Status
+    #|Proposed
+    #|## Context
+    #|Compare options.
+    #|## Decision
+    #|```ev-compare
+    #|options:
+    #|  a: Option A
+    #|  b: Option B
+    #|criteria:
+    #|  - Speed: [high, mid]
+    #|verdict: a
+    #|```
+    #|## Consequences
+    #|
+  // 1. Delimiter-outside exact match
+  match
+    @validate.parse_and_validate(
+      prefix + "- **失うもの**：ビルド時間が増加する\n",
+    ) {
+    Err(diags) => fail("Expected Ok, got \{@ir.diagnostics_to_json(diags)}")
+    Ok(doc) => {
+      assert_eq(doc.audit.has_cons_tradeoffs, true)
+      assert_eq(doc.audit.uncritical_verdicts, [])
+    }
+  }
+
+  // 2. Delimiter-outside + boundary-prefix match
+  match
+    @validate.parse_and_validate(
+      prefix +
+      "- **失うもの・書き換えコスト**：既存資産の移行が必要\n",
+    ) {
+    Err(diags) => fail("Expected Ok, got \{@ir.diagnostics_to_json(diags)}")
+    Ok(doc) => {
+      assert_eq(doc.audit.has_cons_tradeoffs, true)
+      assert_eq(doc.audit.uncritical_verdicts, [])
+    }
+  }
+
+  // 3. Bare bold with child block
+  match @validate.parse_and_validate(prefix + "- **Cons**\n  - Extra step\n") {
+    Err(diags) => fail("Expected Ok, got \{@ir.diagnostics_to_json(diags)}")
+    Ok(doc) => {
+      assert_eq(doc.audit.has_cons_tradeoffs, true)
+      assert_eq(doc.audit.uncritical_verdicts, [])
+    }
+  }
+
+  // 4. Non-boundary suffix must NOT satisfy has_cons_tradeoffs
+  match
+    @validate.parse_and_validate(
+      prefix + "- **失うものリスト**：非境界のため不一致\n",
+    ) {
+    Err(diags) => fail("Expected Ok, got \{@ir.diagnostics_to_json(diags)}")
+    Ok(doc) => {
+      assert_eq(doc.audit.has_cons_tradeoffs, false)
+      assert_eq(doc.audit.uncritical_verdicts.length(), 1)
+    }
+  }
+}
