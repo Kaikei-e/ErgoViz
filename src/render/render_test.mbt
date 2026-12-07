@@ -370,23 +370,49 @@ test "is_allowed_url permits only https, http, mailto, and # fragment" {
 }
 
 ///|
-test "builtin_stylesheet is safe, non-empty, and implements Forest and Mineral Baseline CSS" {
+test "builtin_stylesheet is safe, non-empty, and implements light-only Forest and Mineral CSS" {
   let css = @render.builtin_stylesheet()
   assert_true(css.length() > 1000)
   assert_false(contains_ci(css, "</style"))
   assert_false(contains_ci(css, "url("))
   assert_false(contains_ci(css, "@import"))
   assert_false(contains_ci(css, "transition: all"))
+  assert_true(css.contains("color-scheme: light;"))
+  assert_false(contains_ci(css, "color-scheme: light dark"))
+  assert_false(contains_ci(css, "prefers-color-scheme: dark"))
   assert_true(css.contains("#0d2621"))
+  assert_true(css.contains("#13352e"))
+  assert_true(css.contains("#1b463d"))
+  assert_true(css.contains("rgba(230, 240, 236, 0.14)"))
   assert_true(css.contains("#eef2f0"))
+  assert_true(css.contains("#f5f8f6"))
+  assert_true(css.contains("#d4ded9"))
+  assert_true(css.contains("#ffffff"))
+  assert_true(css.contains("#111c19"))
+  assert_true(css.contains("#42544f"))
+  assert_true(css.contains("#f2f7f5"))
+  assert_true(css.contains("#adc5bc"))
   assert_true(css.contains("#0f766e"))
+  assert_true(css.contains("#0b5d57"))
+  assert_true(css.contains("#eef8f5"))
+  assert_true(css.contains("#5eead4"))
+  assert_true(css.contains("#b45309"))
+  assert_true(css.contains("#fef7e8"))
+  assert_true(css.contains("#be123c"))
+  assert_true(css.contains("#fdf2f4"))
+  assert_true(css.contains("#5b6f68"))
+  assert_false(css.contains("#166534"))
+  assert_false(css.contains("#cfd8d5"))
+  assert_false(css.contains("#f0fdfa"))
+  assert_false(css.contains("#fffbeb"))
+  assert_false(css.contains("#fff1f2"))
+  assert_false(css.contains("#475854"))
   assert_true(css.contains("tabular-nums"))
   assert_true(css.contains(":has("))
   assert_true(css.contains("grid"))
   assert_true(css.contains("subgrid"))
   assert_true(css.contains("container-type: inline-size"))
   assert_true(css.contains("@container"))
-  assert_true(css.contains("prefers-color-scheme: dark"))
   assert_true(css.contains("prefers-reduced-motion: reduce"))
   assert_true(css.contains("forced-colors: active"))
   assert_true(css.contains("@media print"))
@@ -2293,43 +2319,61 @@ test "render_html rejects doubled trailing delimiters in bold-lead list split" {
 }
 
 ///|
-test "builtin_stylesheet resets all dark-mode tokens inside @media print and halos flow edge labels" {
+test "builtin_stylesheet enforces white-ground surfaces, light print mode, and flow edge label halos" {
   let css = @render.builtin_stylesheet()
   assert_false(contains_ci(css, "url("))
   assert_false(contains_ci(css, "transition: all"))
+  assert_false(contains_ci(css, "prefers-color-scheme"))
 
-  let dark_block = match
-    extract_between(css, "@media (prefers-color-scheme: dark) {", "\n}\n") {
-    Some(b) => b
-    None => fail("missing dark mode media query")
+  // TL;DR cards and status strip stay crisp white with colored left structural rules.
+  for
+    sel in [
+      ".ev-unknowns-active {", ".ev-unknowns-clear {", ".ev-verdict-card {", ".ev-revisit-card {",
+      ".ev-status-strip {",
+    ] {
+    let rule = match extract_between(css, sel, "}") {
+      Some(r) => r
+      None => fail("missing rule: \{sel}")
+    }
+    assert_true(rule.contains("background-color: var(--ev-surface);"))
   }
+
+  // Inline code is borderless mineral tint with deep forest text.
+  let inline_code_rule = match extract_between(css, ".ev-inline-code {", "}") {
+    Some(r) => r
+    None => fail("missing .ev-inline-code CSS rule")
+  }
+  assert_true(inline_code_rule.contains("color: var(--ev-forest-deep);"))
+  assert_false(inline_code_rule.contains("border: 1px solid"))
+
+  // Diagram scroll wrapper avoids double nested card borders.
+  let svg_scroll_rule = match extract_between(css, ".ev-svg-scroll {", "}") {
+    Some(r) => r
+    None => fail("missing .ev-svg-scroll CSS rule")
+  }
+  assert_true(svg_scroll_rule.contains("background-color: transparent;"))
+  assert_true(svg_scroll_rule.contains("border: 0;"))
+
+  // Quadrant borders align strictly with the 4-hue forest/mineral palette.
+  let gains_rule = match extract_between(css, ".ev-quad-gains {", "}") {
+    Some(r) => r
+    None => fail("missing .ev-quad-gains CSS rule")
+  }
+  assert_true(gains_rule.contains("var(--ev-accent)"))
+  let unknowns_rule = match extract_between(css, ".ev-quad-unknowns {", "}") {
+    Some(r) => r
+    None => fail("missing .ev-quad-unknowns CSS rule")
+  }
+  assert_true(unknowns_rule.contains("var(--ev-forest-deep)"))
+
+  // Print mode keeps crisp white paper and black ink without dark-mode token duplication.
   let print_pos = find_substr(css, "@media print {", 0)
   assert_true(print_pos > 0)
   let print_block = slice_units(css, print_pos, css.length())
-  assert_true(print_block.contains(":root {"))
-  assert_true(print_block.contains("color-scheme: light;"))
-  assert_true(print_block.contains("--ev-ink: #111c19;"))
-  assert_true(print_block.contains("--ev-surface: #ffffff;"))
-  assert_true(print_block.contains("--ev-bg: #ffffff;"))
+  assert_true(print_block.contains("background-color: #ffffff;"))
+  assert_true(print_block.contains("color: #000000;"))
 
-  // Every --ev-* custom property overridden in dark mode must be reset in @media print.
-  let mut cursor : Int32 = 0
-  let mut checked_tokens : Int32 = 0
-  while true {
-    let var_start = find_substr(dark_block, "--ev-", cursor)
-    if var_start < 0 {
-      break
-    }
-    let colon_pos = find_substr(dark_block, ":", var_start)
-    assert_true(colon_pos > var_start)
-    let token_prefix = slice_units(dark_block, var_start, colon_pos + 1)
-    assert_true(print_block.contains(token_prefix))
-    checked_tokens += 1
-    cursor = colon_pos + 1
-  }
-  assert_true(checked_tokens >= 40)
-
-  // Visual polish 2: flow edge labels have stroke halo to clear vertical connector lines.
+  // Flow edge labels keep a stroke halo to clear vertical connector lines.
   let edge_label_rule = match
     extract_between(css, ".ev-flow-edge-label {", "}") {
     Some(r) => r

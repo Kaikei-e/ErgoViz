@@ -36,7 +36,7 @@ Every screenshot below is real Zero-JS HTML compiled by `wasm_abi.wasm` from the
 
 <table>
   <tr><td width="50%" align="center"><img src="docs/images/readme/alternatives-desktop.webp" alt="Alternatives desktop view with ev-compare table and bold-lead list" width="100%" /><br /><sub><b>Alternatives</b> · <code>ev-compare</code> SVG pips, verdict highlight, and 2-column bold-lead rows</sub></td><td width="50%" align="center"><img src="docs/images/readme/evidence-desktop.webp" alt="Evidence and Context desktop view with ev-metrics stacked breakdown and range bars" width="100%" /><br /><sub><b>Evidence &amp; Context</b> · <code>ev-metrics</code> breakdown and latency range SVGs</sub></td></tr>
-  <tr><td width="50%" align="center"><img src="docs/images/readme/graph-desktop.webp" alt="Graph and Full Text desktop view with auto-generated ADR dependency SVG" width="100%" /><br /><sub><b>Graph &amp; Full Text</b> · auto-generated ADR dependency SVG and archive</sub></td><td width="50%" align="center"><img src="docs/images/readme/dark-desktop.webp" alt="Dark mode Overview and Flow view with ev-flow swimlane diagram" width="100%" /><br /><sub><b>Dark mode &amp; <code>ev-flow</code></b> · <code>prefers-color-scheme: dark</code> and swimlane SVG</sub></td></tr>
+  <tr><td width="50%" align="center"><img src="docs/images/readme/graph-desktop.webp" alt="Graph and Full Text desktop view with auto-generated ADR dependency SVG" width="100%" /><br /><sub><b>Graph &amp; Full Text</b> · auto-generated ADR dependency SVG and archive</sub></td><td width="50%" align="center"><img src="docs/images/readme/flow-desktop.webp" alt="Overview and Flow desktop view with white-ground summary cards and ev-flow swimlane diagram" width="100%" /><br /><sub><b>Overview &amp; <code>ev-flow</code></b> · light-only white workpane and swimlane SVG</sub></td></tr>
 </table>
 
 ## Quick start
@@ -210,7 +210,7 @@ threshold:
   3. `Tradeoffs & Unknowns`: 4-quadrant board (`Gains / Pros`, `Losses / Cons & Tradeoffs`, `Accepted Risks`, `Unknowns & Verification Gates`), remaining `Consequences` blocks, and a pure-CSS `Spotlight unknowns & gates` checkbox.
   4. `Evidence & Context`: `ev-metrics` SVGs and `Evidence` / `Context` sections.
   5. `Graph & Full Text`: auto-generated ADR dependency graph, `Related` sections, and verbatim archive of all sections (including unknown H2s) in independent `<details>` elements.
-- **Expand / print & media support:** `--expand-all` (`flags & 1`) and `@media print` stack all active lenses vertically and set `open` on `<details>`. `<html lang>` is set to `"ja"` if the title or headings contain Hiragana/Katakana (`U+3040..U+30FF`), else `"en"`. Includes `prefers-color-scheme: dark`, `forced-colors: active`, and `prefers-reduced-motion: reduce`.
+- **Expand / print & media support:** `--expand-all` (`flags & 1`) and `@media print` stack all active lenses vertically and set `open` on `<details>`. `<html lang>` is set to `"ja"` if the title or headings contain Hiragana/Katakana (`U+3040..U+30FF`), else `"en"`. Locks `color-scheme: light` (deep forest header with crisp white workpane regardless of OS dark-mode setting) and includes `forced-colors: active` and `prefers-reduced-motion: reduce`.
 - **ADR dependency graph:** Automatically combines `supersedes`, `depends-on`, and deduplicated body `[[NNNNNN]]` refs sorted by Unicode scalar, keeping the highest-precedence edge per ID (`supersedes` > `depends-on` > `ref`). Renders an inline orthogonal SVG for `1..=24` referenced nodes and falls back to an HTML list above 24.
 - **Strict `<meta>` CSP:** Single static `<style>` block; first child of `<head>` is:
   `default-src 'none'; script-src 'none'; object-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'; style-src-elem 'sha256-<base64>'; style-src-attr 'none';`
@@ -239,7 +239,7 @@ hosts/
 scripts/               # Stdlib Python agent harness (harness/) and lint runner (lint/run.sh)
 tests/                 # Pytest suites for harness checks and Node.js/Wasmtime parity & security
 fixtures/              # Synthetic sample ADR fixtures (including readme-sample-adr.md)
-docs/ADR/              # Architecture Decision Records (000001-000010, queried via docdag)
+docs/ADR/              # Architecture Decision Records (000001-000011, queried via docdag)
 CHANGELOG.md           # Keep a Changelog history (version sections must match moon.mod)
 RELEASING.md           # Tag-push and workflow_dispatch release paths
 ```
@@ -274,6 +274,7 @@ Package version lives only in `moon.mod`. See [RELEASING.md](RELEASING.md) for c
 | [000008](docs/ADR/000008.md) | Multi-repository ADR support via `docdag.yaml` schema injection and WASM ABI extension | `accepted` | `compiler`, `tooling` |
 | [000009](docs/ADR/000009.md) | Zero-JS 5-lens console UI, allowlisted slot extraction, nested list tables, and `ev-flow` / `ev-metrics` blocks | `accepted` | `compiler`, `docs` |
 | [000010](docs/ADR/000010.md) | v0.1.0 release versioning SoT, CHANGELOG, and tag / workflow_dispatch release CI | `accepted` | `ci`, `tooling`, `docs`, `harness` |
+| [000011](docs/ADR/000011.md) | Light-only deep-forest header and crisp white workpane color contract | `accepted` | `compiler`, `docs` |
 
 ## Limitations
 
