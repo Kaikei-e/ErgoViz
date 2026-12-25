@@ -1,17 +1,17 @@
 ---
-title: タイトル（動詞始まりの行動指向で記述）
-date: YYYY-MM-DD
-status: proposed
+title: {{ printf "%q" .Title }}
+date: {{ .Date }}
+status: {{ .Status }}
 tags:
   -
 affected_components:
   -
-# supersedes:  # 既存 ADR の決定を完全置換するときだけキーを追加（例: - "000001"）
+{{ if .EdgeBlock }}{{ .EdgeBlock }}{{ else }}# supersedes:  # 既存 ADR の決定を完全置換するときだけキーを追加（例: - "000001"）
 #   - "000NNN"  # 空の `-` stub は禁止。置き換えないならキーごと省略。リンク前に `docdag context <id>` で対象を必読
 # depends-on:  # 既存 ADR の決定を前提にする・拡張する・部分的に修正するときだけキーを追加（例: - "000001"）
 #   - "000NNN"  # 空の `-` stub は禁止。前提にしないならキーごと省略。リンク前に `docdag context <id>` で対象を必読
----
-# ADR-000NNN: タイトル（動詞始まりの行動指向で記述）
+{{ end }}---
+# ADR-{{ .ID }}: {{ .Title }}
 
 <!-- 新規 ADR の ID は手動採番せず、`docdag new "<title>" --dry-run --format json` で採番すること。 -->
 <!-- 例: ADR-000001: DocDag による ADR グラフ検証と 3 エージェント共通のハーネスを導入する -->
