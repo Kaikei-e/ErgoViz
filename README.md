@@ -37,7 +37,7 @@ node hosts/js/cli.mjs --wasm _build/wasm/release/build/wasm_abi/wasm_abi.wasm \
 
 Open `/tmp/sample.html` in a browser. It is the page shown above.
 
-To skip the build, download the `.wasm` file from a [release](https://github.com/Kaikei-e/ErgoViz/releases) and pass its path to `--wasm`. Release 0.2.0 still produces the earlier tabbed layout; see the [changelog](CHANGELOG.md) for what changed since.
+To skip the build, download the `.wasm` file from a [release](https://github.com/Kaikei-e/ErgoViz/releases) and pass its path to `--wasm`. The [changelog](CHANGELOG.md) lists what each version changed.
 
 ## Reading the page
 
@@ -307,6 +307,11 @@ cat docdag.yaml fixtures/readme-sample-adr.md | wasmtime run --preload ergoviz="
 ### Other ADR formats
 
 If your repository uses other section names, statuses, or ID lengths, pass its `docdag.yaml`. ErgoViz then checks ADRs against that file's `id_width`, `status_values`, `fields`, `edges`, and `sections`.
+
+ErgoViz is stricter than DocDag about this file in two ways:
+
+- Under `fields` and `edges`, inline mappings such as `date: {required: true}` are rejected. Write each key on its own line.
+- If the file has `fields`, list every extra frontmatter key your ADRs use there, with `type: list` for lists. Otherwise the key is an error.
 
 ## Technical reference
 
