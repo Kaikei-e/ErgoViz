@@ -151,11 +151,6 @@ fn sv_extract_body(html : String) -> String {
 }
 
 ///|
-fn sv_extract_panel(body : String, panel_num : Int32) -> String? {
-  sv_extract_first_element_by_id(body, "ev-panel-" + panel_num.to_string())
-}
-
-///|
 fn sv_is_tag_name_char(cu : Int32) -> Bool {
   (cu >= 0x41 && cu <= 0x5a) ||
   (cu >= 0x61 && cu <= 0x7a) ||
@@ -367,32 +362,6 @@ fn sv_extract_first_element_by_class(html : String, token : String) -> String? {
 }
 
 ///|
-fn sv_extract_first_element_by_id(html : String, id_val : String) -> String? {
-  let needle = "id=\"" + id_val + "\""
-  let len = html.length()
-  let mut pos : Int32 = 0
-  while pos < len {
-    let lt = sv_find_substr(html, "<", pos)
-    if lt < 0 || lt + 1 >= len {
-      break
-    }
-    let tag_end = sv_find_tag_end(html, lt)
-    if tag_end < 0 {
-      break
-    }
-    let start_tag = sv_slice(html, lt, tag_end)
-    if sv_contains(start_tag, needle) {
-      match sv_extract_balanced_element(html, lt) {
-        Some((elem, _)) => return Some(elem)
-        None => return None
-      }
-    }
-    pos = tag_end
-  }
-  None
-}
-
-///|
 fn sv_extract_elements_by_tag(
   html : String,
   tag_name : String,
@@ -435,11 +404,86 @@ fn sv_remove_first_substr(haystack : String, needle : String) -> String {
 }
 
 ///|
-fn sv_starts_with(s : String, prefix : String) -> Bool {
-  if prefix.length() > s.length() {
-    return false
+fn sv_extract_main(body : String) -> String? {
+  sv_extract_first_element_by_class(body, "ev-main")
+}
+
+///|
+fn sv_extract_header(body : String) -> String? {
+  sv_extract_first_element_by_class(body, "ev-lineage")
+}
+
+///|
+fn sv_collect_html_ids(body : String) -> Map[String, Bool] {
+  let ids : Map[String, Bool] = Map([])
+  let len = body.length()
+  let mut i : Int32 = 0
+  while i < len {
+    if body.code_unit_at(i).to_int() != 0x3c {
+      i += 1
+      continue
+    }
+    i += 1
+    let mut in_quote = false
+    while i < len {
+      let cu = body.code_unit_at(i).to_int()
+      if cu == 0x22 {
+        in_quote = !in_quote
+        i += 1
+        continue
+      }
+      if !in_quote && cu == 0x3e {
+        i += 1
+        break
+      }
+      if !in_quote &&
+        cu == 0x20 &&
+        i + 4 < len &&
+        body.code_unit_at(i + 1).to_int() == 0x69 &&
+        body.code_unit_at(i + 2).to_int() == 0x64 &&
+        body.code_unit_at(i + 3).to_int() == 0x3d &&
+        body.code_unit_at(i + 4).to_int() == 0x22 {
+        let val_start = i + 5
+        let mut val_end = val_start
+        while val_end < len && body.code_unit_at(val_end).to_int() != 0x22 {
+          val_end += 1
+        }
+        let id_val = sv_slice(body, val_start, val_end)
+        if !id_val.is_empty() {
+          ids[id_val] = true
+        }
+        i = val_end + 1
+        continue
+      }
+      i += 1
+    }
   }
-  sv_find_substr(s, prefix, 0) == 0
+  ids
+}
+
+///|
+fn sv_find_unresolved_fragment_href(html : String) -> String? {
+  let body = sv_extract_body(html)
+  let ids = sv_collect_html_ids(body)
+  let len = body.length()
+  let mut pos : Int32 = 0
+  while pos < len {
+    let idx = sv_find_substr(body, "href=\"#", pos)
+    if idx < 0 {
+      break
+    }
+    let frag_start = idx + 7
+    let mut frag_end = frag_start
+    while frag_end < len && body.code_unit_at(frag_end).to_int() != 0x22 {
+      frag_end += 1
+    }
+    let frag = sv_slice(body, frag_start, frag_end)
+    if frag.is_empty() || !ids.contains(frag) {
+      return Some(frag)
+    }
+    pos = frag_end + 1
+  }
+  None
 }
 
 ///|
@@ -615,205 +659,142 @@ fn sv_compile_jp(options : @ir.RenderOptions) -> String {
 }
 
 ///|
-test "structural viz slots: outside-colon and bounded-prefix leads populate 4-quadrant board and Overview unknowns" {
+test "structural viz section order and ids: continuous main renders sections in contract order with source-based ids" {
   let html = sv_compile_jp(@ir.RenderOptions::default())
   let body = sv_extract_body(html)
 
-  assert_false(sv_contains(body, "No explicit unknowns recorded."))
-
-  let overview = match sv_extract_panel(body, 1) {
-    Some(p) => p
-    None => fail("missing Overview panel (ev-panel-1)")
+  let header = match sv_extract_header(body) {
+    Some(h) => h
+    None => fail("missing ev-lineage header")
   }
-  let unknowns_card = match
-    sv_extract_first_element_by_class(overview, "ev-unknowns-card") {
-    Some(c) => c
-    None => fail("missing high-salience Unknowns card in Overview")
-  }
-  assert_true(sv_contains(unknowns_card, "ev-unknowns-active"))
+  assert_true(sv_contains(header, "ev-is-proposed"))
   assert_true(
     sv_contains(
-      unknowns_card, "高負荷時の再同期レイテンシ分布。",
+      header, "<p class=\"ev-state\"><strong class=\"ev-state-word\">proposed</strong><span class=\"ev-state-note\">Not binding yet</span></p>",
     ),
   )
+  assert_true(sv_contains(header, "<span class=\"ev-id\">ADR-0042</span>"))
   assert_true(
-    sv_contains(
-      unknowns_card, "障害復旧後のキャッシュウォームアップ時間。",
-    ),
+    sv_contains(header, "<time datetime=\"2026-06-20\">2026-06-20</time>"),
   )
 
-  let tradeoffs = match sv_extract_panel(body, 3) {
-    Some(p) => p
-    None => fail("missing Tradeoffs & Unknowns panel (ev-panel-3)")
+  let index_nav = match sv_extract_first_element_by_class(body, "ev-index") {
+    Some(n) => n
+    None => fail("missing ev-index navigation")
   }
-  assert_true(sv_contains(tradeoffs, "class=\"ev-quad-grid\""))
-  let quad_gains = match
-    sv_extract_first_element_by_class(tradeoffs, "ev-quad-gains") {
-    Some(q) => q
-    None => fail("missing ev-quad-gains")
+  let main_html = match sv_extract_main(body) {
+    Some(m) => m
+    None => fail("missing ev-main container")
   }
+  let sections = sv_extract_top_elements_by_classes(main_html, ["ev-section"])
+  assert_eq(sections.length(), 6)
+
+  assert_true(sv_contains(sections[0], "ev-section-decision"))
+  assert_true(sv_contains(sections[0], "id=\"ev-s2\""))
+  assert_true(sv_contains(sections[1], "ev-section-alternatives"))
+  assert_true(sv_contains(sections[1], "id=\"ev-s4\""))
+  assert_true(sv_contains(sections[2], "ev-section-consequences"))
+  assert_true(sv_contains(sections[2], "id=\"ev-s5\""))
+  assert_true(sv_contains(sections[3], "ev-section-context"))
+  assert_true(sv_contains(sections[3], "id=\"ev-s1\""))
+  assert_true(sv_contains(sections[4], "ev-section-evidence"))
+  assert_true(sv_contains(sections[4], "id=\"ev-s3\""))
+  assert_true(sv_contains(sections[5], "ev-section-related"))
+  assert_true(sv_contains(sections[5], "id=\"ev-s6\""))
+
+  // Index follows rendered order and nests Decision's 3 clauses, never Consequences.
+  let p_s2 = sv_find_substr(index_nav, "href=\"#ev-s2\"", 0)
+  let p_s4 = sv_find_substr(index_nav, "href=\"#ev-s4\"", 0)
+  let p_s5 = sv_find_substr(index_nav, "href=\"#ev-s5\"", 0)
+  let p_s1 = sv_find_substr(index_nav, "href=\"#ev-s1\"", 0)
+  let p_s3 = sv_find_substr(index_nav, "href=\"#ev-s3\"", 0)
+  let p_s6 = sv_find_substr(index_nav, "href=\"#ev-s6\"", 0)
   assert_true(
-    sv_contains(
-      quad_gains, "読み取り経路の一貫性が決定論的に保証される。",
-    ),
+    p_s2 >= 0 &&
+    p_s2 < p_s4 &&
+    p_s4 < p_s5 &&
+    p_s5 < p_s1 &&
+    p_s1 < p_s3 &&
+    p_s3 < p_s6,
   )
-  assert_true(
-    sv_contains(
-      quad_gains, "障害検知から再同期までの境界条件が明文化される。",
-    ),
-  )
-  let quad_losses = match
-    sv_extract_first_element_by_class(tradeoffs, "ev-quad-losses") {
-    Some(q) => q
-    None => fail("missing ev-quad-losses")
-  }
-  assert_true(
-    sv_contains(
-      quad_losses, "既存のキャッシュクライアントにエポック検証フィールドを追加する必要がある。",
-    ),
-  )
-  let quad_risks = match
-    sv_extract_first_element_by_class(tradeoffs, "ev-quad-risks") {
-    Some(q) => q
-    None => fail("missing ev-quad-risks")
-  }
-  assert_true(
-    sv_contains(
-      quad_risks, "マルチリージョン構成での遅延最適化は後続 ADR へ先送りする。",
-    ),
-  )
-  let quad_unknowns = match
-    sv_extract_first_element_by_class(tradeoffs, "ev-quad-unknowns") {
-    Some(q) => q
-    None => fail("missing ev-quad-unknowns")
-  }
-  assert_true(
-    sv_contains(
-      quad_unknowns, "高負荷時の再同期レイテンシ分布。",
-    ),
-  )
-  assert_true(
-    sv_contains(
-      quad_unknowns, "障害復旧後のキャッシュウォームアップ時間。",
-    ),
-  )
-  assert_true(
-    sv_contains(
-      quad_unknowns, "3 ノード構成の負荷試験で p99 遅延が 15ms 未満であることを確認する。",
-    ),
-  )
+  assert_eq(sv_count(index_nav, "<details class=\"ev-index-more\""), 1)
+  assert_true(sv_contains(index_nav, "<summary>3 clauses</summary>"))
+  assert_true(sv_contains(index_nav, "href=\"#ev-s2-h1\""))
+  assert_true(sv_contains(index_nav, "href=\"#ev-s2-h2\""))
+  assert_true(sv_contains(index_nav, "href=\"#ev-s2-h3\""))
 }
 
 ///|
-test "structural viz KPI strip: Overview renders section-scoped KPI tiles and Zero-JS lens labels" {
+test "structural viz clause list: Decision renders ordered ev-clauses before H3 headings with split ordinals" {
   let html = sv_compile_jp(@ir.RenderOptions::default())
   let body = sv_extract_body(html)
-  let overview = match sv_extract_panel(body, 1) {
-    Some(p) => p
-    None => fail("missing Overview panel (ev-panel-1)")
+  let main_html = match sv_extract_main(body) {
+    Some(m) => m
+    None => fail("missing ev-main container")
   }
-  assert_true(sv_contains(overview, "class=\"ev-kpis\""))
-  let kpis = match sv_extract_first_element_by_class(overview, "ev-kpis") {
-    Some(k) => k
-    None => fail("missing ev-kpis container")
-  }
-
-  let dec_tile = match
-    sv_extract_first_element_by_class(kpis, "ev-kpi-decisions") {
-    Some(t) => t
-    None => fail("missing ev-kpi-decisions tile")
-  }
-  assert_true(sv_contains(dec_tile, "href=\"#ev-dmap\""))
-  assert_true(sv_contains(dec_tile, ">3<"))
-
-  let opt_tile = match
-    sv_extract_first_element_by_class(kpis, "ev-kpi-options") {
-    Some(t) => t
-    None => fail("missing ev-kpi-options tile")
-  }
-  assert_true(sv_starts_with(opt_tile, "<label"))
-  assert_true(sv_contains(opt_tile, "for=\"ev-lens-2\""))
-  assert_true(sv_contains(opt_tile, ">3<"))
-  assert_true(sv_contains(opt_tile, "2 rejected · 0 adopted"))
-
-  let tr_tile = match
-    sv_extract_first_element_by_class(kpis, "ev-kpi-tradeoffs") {
-    Some(t) => t
-    None => fail("missing ev-kpi-tradeoffs tile")
-  }
-  assert_true(sv_starts_with(tr_tile, "<label"))
-  assert_true(sv_contains(tr_tile, "for=\"ev-lens-3\""))
-
-  let unk_tile = match
-    sv_extract_first_element_by_class(kpis, "ev-kpi-unknowns") {
-    Some(t) => t
-    None => fail("missing ev-kpi-unknowns tile")
-  }
-  assert_true(sv_contains(unk_tile, "ev-kpi-alert"))
-
-  let ev_tile = match
-    sv_extract_first_element_by_class(kpis, "ev-kpi-evidence") {
-    Some(t) => t
-    None => fail("missing ev-kpi-evidence tile")
-  }
-  assert_true(sv_starts_with(ev_tile, "<label"))
-  assert_true(sv_contains(ev_tile, "for=\"ev-lens-4\""))
-  assert_true(sv_contains(ev_tile, "2 code refs · 1 links"))
-
-  let rel_tile = match
-    sv_extract_first_element_by_class(kpis, "ev-kpi-related") {
-    Some(t) => t
-    None => fail("missing ev-kpi-related tile")
-  }
-  assert_true(sv_starts_with(rel_tile, "<label"))
-  assert_true(sv_contains(rel_tile, "for=\"ev-lens-5\""))
-}
-
-///|
-test "structural viz decision map: Overview renders 3-item decision map with anchor links and ref chips" {
-  let html = sv_compile_jp(@ir.RenderOptions::default())
-  let body = sv_extract_body(html)
-  let overview = match sv_extract_panel(body, 1) {
-    Some(p) => p
-    None => fail("missing Overview panel (ev-panel-1)")
-  }
-  let dmap = match sv_extract_first_element_by_id(overview, "ev-dmap") {
+  let decision = match
+    sv_extract_first_element_by_class(main_html, "ev-section-decision") {
     Some(d) => d
-    None => fail("missing id=\"ev-dmap\" in Overview")
+    None => fail("missing ev-section-decision")
   }
-  assert_eq(sv_count(dmap, "class=\"ev-dmap-item\""), 3)
-  let items = sv_extract_top_elements_by_classes(dmap, ["ev-dmap-item"])
+  let clauses_el = match
+    sv_extract_first_element_by_class(decision, "ev-clauses") {
+    Some(c) => c
+    None => fail("missing ev-clauses in Decision")
+  }
+  assert_false(sv_contains(clauses_el, "ev-clauses-plain"))
+  let items = sv_extract_top_elements_by_classes(clauses_el, ["ev-clause"])
   assert_eq(items.length(), 3)
 
   assert_true(sv_contains(items[0], "href=\"#ev-s2-h1\""))
+  assert_true(sv_contains(items[0], "<span class=\"ev-no\">1.</span>"))
+  assert_true(
+    sv_contains(items[0], "<span>読み取り経路の一貫性契約</span>"),
+  )
   assert_true(sv_contains(items[1], "href=\"#ev-s2-h2\""))
+  assert_true(sv_contains(items[1], "<span class=\"ev-no\">2.</span>"))
+  assert_true(sv_contains(items[1], "<span>失効通知の配信順序</span>"))
   assert_true(sv_contains(items[2], "href=\"#ev-s2-h3\""))
+  assert_true(sv_contains(items[2], "<span class=\"ev-no\">3.</span>"))
+  assert_true(
+    sv_contains(items[2], "<span>再同期タイムアウトの上限</span>"),
+  )
 
-  // Target anchor IDs exist in the Overview panel.
-  assert_eq(sv_count(overview, "id=\"ev-s2-h1\""), 1)
-  assert_eq(sv_count(overview, "id=\"ev-s2-h2\""), 1)
-  assert_eq(sv_count(overview, "id=\"ev-s2-h3\""), 1)
-
-  // Card 1 surfaces [[0001]] and [[0002]] reference chips.
-  let chips = sv_extract_top_elements_by_classes(items[0], ["ev-dmap-ref"])
-  assert_eq(chips.length(), 2)
-  assert_true(sv_contains(chips[0], "[[0001]]"))
-  assert_true(sv_contains(chips[1], "[[0002]]"))
+  let clauses_pos = sv_find_substr(decision, "class=\"ev-clauses\"", 0)
+  let h1_pos = sv_find_substr(decision, "id=\"ev-s2-h1\"", 0)
+  assert_true(clauses_pos >= 0 && h1_pos > clauses_pos)
+  assert_true(
+    sv_contains(
+      decision, "<h3 class=\"ev-heading ev-h3\" id=\"ev-s2-h1\"><span class=\"ev-no\">1.</span> 読み取り経路の一貫性契約</h3>",
+    ),
+  )
+  assert_true(
+    sv_contains(
+      decision, "<h3 class=\"ev-heading ev-h3\" id=\"ev-s2-h2\"><span class=\"ev-no\">2.</span> 失効通知の配信順序</h3>",
+    ),
+  )
+  assert_true(
+    sv_contains(
+      decision, "<h3 class=\"ev-heading ev-h3\" id=\"ev-s2-h3\"><span class=\"ev-no\">3.</span> 再同期タイムアウトの上限</h3>",
+    ),
+  )
 }
 
 ///|
-test "structural viz option cards: Alternatives renders option summary, nested sub-options, and explicit verdict badges" {
+test "structural viz options: Alternatives renders explicit verdicts, nested sub-options, and reason-prefix verdicts" {
   let html = sv_compile_jp(@ir.RenderOptions::default())
   let body = sv_extract_body(html)
-  let alt = match sv_extract_panel(body, 2) {
-    Some(p) => p
-    None => fail("missing Alternatives panel (ev-panel-2)")
+  let main_html = match sv_extract_main(body) {
+    Some(m) => m
+    None => fail("missing ev-main container")
   }
-  assert_true(
-    sv_contains(
-      alt, "<p class=\"ev-options-summary\">3 options · 2 rejected · 0 adopted</p>",
-    ),
-  )
+  let alt = match
+    sv_extract_first_element_by_class(main_html, "ev-section-alternatives") {
+    Some(p) => p
+    None => fail("missing ev-section-alternatives")
+  }
+  assert_false(sv_contains(alt, "ev-options-summary"))
+  assert_false(sv_contains(alt, "ev-option-no"))
 
   let sub_el = match sv_extract_first_element_by_class(alt, "ev-options-sub") {
     Some(s) => s
@@ -827,79 +808,229 @@ test "structural viz option cards: Alternatives renders option summary, nested s
     3,
   )
 
-  let sub_items = sv_extract_top_elements_by_classes(sub_el, [
-    "ev-option", "ev-option-sub",
-  ])
+  let sub_items = sv_extract_top_elements_by_classes(sub_el, ["ev-option"])
   assert_eq(sub_items.length(), 2)
 
-  // Top-level verdict counts: 2 rejected, 0 adopted.
-  assert_eq(sv_count(top_only, "ev-verdict-rejected"), 2)
-  assert_eq(sv_count(top_only, "ev-verdict-adopted"), 0)
-
-  // Sub-option verdict counts: 1 rejected, 1 adopted.
-  assert_eq(sv_count(sub_el, "ev-verdict-rejected"), 1)
-  assert_eq(sv_count(sub_el, "ev-verdict-adopted"), 1)
+  assert_eq(sv_count(top_only, "ev-option-rejected"), 2)
+  assert_eq(sv_count(top_only, "ev-option-adopted"), 0)
+  assert_eq(sv_count(top_only, "ev-option-plain"), 1)
+  assert_eq(sv_count(sub_el, "ev-option-rejected"), 1)
+  assert_eq(sv_count(sub_el, "ev-option-adopted"), 1)
+  assert_true(sv_contains(sub_el, "\u{2715}"))
+  assert_true(sv_contains(sub_el, "\u{2713}"))
 
   // Option 1 displays stripped title without （棄却）.
   assert_true(sv_contains(top_options[0], "案 A を採用する案"))
   assert_false(sv_contains(top_options[0], "（棄却）"))
 
-  // Option 3 has no top-level verdict badge.
+  // Option 3 has no outer verdict badge.
   let opt3_own = sv_remove_first_substr(top_options[2], sub_el)
   assert_true(
     sv_contains(
       opt3_own, "案 C の比較（2 案を比較し (b) を採用）",
     ),
   )
-  assert_false(sv_contains(opt3_own, "ev-verdict-rejected"))
-  assert_false(sv_contains(opt3_own, "ev-verdict-adopted"))
+  assert_false(sv_contains(opt3_own, "ev-verdict"))
+
+  // Reason-prefix verdict: verdict word + delimiter at start of rest sets verdict and keeps rest unchanged.
+  let reason_prefix_adr =
+    #|---
+    #|title: Reason-prefix verdict recognition
+    #|date: 2026-06-20
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|---
+    #|## Status
+    #|Proposed.
+    #|## Context
+    #|Evaluating options.
+    #|## Decision
+    #|Adopt option E.
+    #|## Alternatives
+    #|- **案 D**：却下。スループットが要件を満たさない。
+    #|- **案 E**：採用。決定論的である。
+    #|- **Option F**: Rejected. Too complex to maintain.
+    #|## Consequences
+    #|Documented tradeoffs.
+  let rp_html = match
+    @compiler.compile(reason_prefix_adr, @ir.RenderOptions::default()) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  let rp_body = sv_extract_body(rp_html)
+  let rp_alt = match
+    sv_extract_first_element_by_class(rp_body, "ev-section-alternatives") {
+    Some(s) => s
+    None => fail("missing ev-section-alternatives")
+  }
+  let rp_opts = sv_extract_top_elements_by_classes(rp_alt, ["ev-option"])
+  assert_eq(rp_opts.length(), 3)
+  assert_true(sv_contains(rp_opts[0], "ev-option-rejected"))
+  assert_true(
+    sv_contains(
+      rp_opts[0],
+      "却下。スループットが要件を満たさない。",
+    ),
+  )
+  assert_true(sv_contains(rp_opts[1], "ev-option-adopted"))
+  assert_true(sv_contains(rp_opts[1], "採用。決定論的である。"))
+  assert_true(sv_contains(rp_opts[2], "ev-option-rejected"))
+  assert_true(sv_contains(rp_opts[2], "Rejected. Too complex to maintain."))
 }
 
 ///|
-test "structural viz evidence index: Evidence renders index table linking ordered bold-lead anchors" {
+test "structural viz ledger: Consequences renders bold-lead slots into ev-ledger entries without quadrant grid" {
   let html = sv_compile_jp(@ir.RenderOptions::default())
   let body = sv_extract_body(html)
-  let evidence = match sv_extract_panel(body, 4) {
-    Some(p) => p
-    None => fail("missing Evidence & Context panel (ev-panel-4)")
+  let main_html = match sv_extract_main(body) {
+    Some(m) => m
+    None => fail("missing ev-main container")
   }
-  assert_true(sv_contains(evidence, "<table class=\"ev-evidence-index\">"))
-  let table = match
-    sv_extract_first_element_by_class(evidence, "ev-evidence-index") {
-    Some(t) => t
-    None => fail("missing ev-evidence-index table")
+  let consequences = match
+    sv_extract_first_element_by_class(main_html, "ev-section-consequences") {
+    Some(c) => c
+    None => fail("missing ev-section-consequences")
   }
-  let captions = sv_extract_elements_by_tag(table, "caption")
-  assert_eq(captions.length(), 1)
-  assert_true(sv_contains(captions[0], "Evidence index"))
+  assert_false(sv_contains(consequences, "ev-quad-grid"))
 
-  let tbody = match sv_extract_between(table, "<tbody>", "</tbody>") {
-    Some(tb) => tb
-    None => fail("missing tbody in ev-evidence-index")
+  let ledger = match
+    sv_extract_first_element_by_class(consequences, "ev-ledger") {
+    Some(l) => l
+    None => fail("missing ev-ledger in Consequences")
   }
-  let rows = sv_extract_elements_by_tag(tbody, "tr")
-  assert_eq(rows.length(), 2)
-  assert_true(sv_contains(rows[0], "href=\"#ev-s3-b1-i1\""))
-  assert_true(sv_contains(rows[1], "href=\"#ev-s3-b1-i2\""))
-  assert_eq(sv_count(evidence, "id=\"ev-s3-b1-i1\""), 1)
-  assert_eq(sv_count(evidence, "id=\"ev-s3-b1-i2\""), 1)
+  assert_false(sv_contains(ledger, "ev-lead-list"))
+  let entries = sv_extract_top_elements_by_classes(ledger, ["ev-entry"])
+  assert_eq(entries.length(), 5)
+
+  assert_true(sv_contains(entries[0], "ev-entry-gain"))
+  assert_true(sv_contains(entries[0], "id=\"ev-s5-b1-i1\""))
+  assert_true(sv_contains(entries[0], "得るもの"))
+  assert_true(
+    sv_contains(
+      entries[0],
+      "読み取り経路の一貫性が決定論的に保証される。",
+    ),
+  )
+  assert_true(
+    sv_contains(
+      entries[0],
+      "障害検知から再同期までの境界条件が明文化される。",
+    ),
+  )
+
+  assert_true(sv_contains(entries[1], "ev-entry-loss"))
+  assert_true(sv_contains(entries[1], "id=\"ev-s5-b1-i2\""))
+  assert_true(sv_contains(entries[1], "失うもの・書き換えコスト"))
+  assert_true(
+    sv_contains(
+      entries[1],
+      "既存のキャッシュクライアントにエポック検証フィールドを追加する必要がある。",
+    ),
+  )
+
+  assert_true(sv_contains(entries[2], "ev-entry-risk"))
+  assert_true(sv_contains(entries[2], "id=\"ev-s5-b1-i3\""))
+  assert_true(
+    sv_contains(entries[2], "引き受けるリスクと後続への先送り"),
+  )
+  assert_true(
+    sv_contains(
+      entries[2],
+      "マルチリージョン構成での遅延最適化は後続 ADR へ先送りする。",
+    ),
+  )
+
+  assert_true(sv_contains(entries[3], "ev-entry-revisit"))
+  assert_true(sv_contains(entries[3], "id=\"ev-s5-b1-i4\""))
+  assert_true(sv_contains(entries[3], "今後の検証ゲート"))
+  assert_true(
+    sv_contains(
+      entries[3],
+      "3 ノード構成の負荷試験で p99 遅延が 15ms 未満であることを確認する。",
+    ),
+  )
+
+  assert_true(sv_contains(entries[4], "ev-entry-unknown"))
+  assert_true(sv_contains(entries[4], "id=\"ev-s5-b1-i5\""))
+  assert_true(sv_contains(entries[4], "未確認事項"))
+  assert_true(
+    sv_contains(entries[4], "高負荷時の再同期レイテンシ分布。"),
+  )
+  assert_true(
+    sv_contains(
+      entries[4],
+      "障害復旧後のキャッシュウォームアップ時間。",
+    ),
+  )
 }
 
 ///|
-test "structural viz related table: Related renders edge-classified ref table and preserves trailing list items" {
+test "structural viz header unknowns: ev-out surfaces unknowns count, revisit item, and anchored links" {
   let html = sv_compile_jp(@ir.RenderOptions::default())
   let body = sv_extract_body(html)
-  let panel5 = match sv_extract_panel(body, 5) {
-    Some(p) => p
-    None => fail("missing Graph & Full Text panel (ev-panel-5)")
+  let header = match sv_extract_header(body) {
+    Some(h) => h
+    None => fail("missing ev-lineage header")
   }
-  let archive_idx = sv_find_substr(panel5, "<section class=\"ev-sections\"", 0)
-  assert_true(archive_idx >= 0)
-  let before_archive = sv_slice(panel5, 0, archive_idx)
+  let out_col = match sv_extract_first_element_by_class(header, "ev-out") {
+    Some(o) => o
+    None => fail("missing ev-out column in header")
+  }
 
-  assert_true(sv_contains(before_archive, "<table class=\"ev-ref-table\">"))
+  let rev = match
+    sv_extract_first_element_by_class(out_col, "ev-open-revisit") {
+    Some(r) => r
+    None => fail("missing ev-open-revisit")
+  }
+  assert_true(sv_contains(rev, "Revisit if"))
+  assert_true(
+    sv_contains(
+      rev, "3 ノード構成の負荷試験で p99 遅延が 15ms 未満であることを確認する。",
+    ),
+  )
+  assert_true(sv_contains(rev, "href=\"#ev-s5-b1-i4\""))
+
+  let unk = match
+    sv_extract_first_element_by_class(out_col, "ev-open-unknowns") {
+    Some(u) => u
+    None => fail("missing ev-open-unknowns")
+  }
+  assert_false(sv_contains(unk, "ev-open-none"))
+  assert_true(sv_contains(unk, "<span class=\"ev-open-count\">2</span>"))
+  assert_true(
+    sv_contains(unk, "高負荷時の再同期レイテンシ分布。"),
+  )
+  assert_true(
+    sv_contains(
+      unk, "障害復旧後のキャッシュウォームアップ時間。",
+    ),
+  )
+  assert_eq(sv_count(unk, "href=\"#ev-s5-b1-i5\""), 2)
+
+  // Both anchor targets exist in main.
+  let main_html = match sv_extract_main(body) {
+    Some(m) => m
+    None => fail("missing ev-main")
+  }
+  assert_eq(sv_count(main_html, "id=\"ev-s5-b1-i4\""), 1)
+  assert_eq(sv_count(main_html, "id=\"ev-s5-b1-i5\""), 1)
+}
+
+///|
+test "structural viz related table: Related renders depends-on and mentioned rows and preserves leftover item" {
+  let html = sv_compile_jp(@ir.RenderOptions::default())
+  let body = sv_extract_body(html)
+  let main_html = match sv_extract_main(body) {
+    Some(m) => m
+    None => fail("missing ev-main container")
+  }
+  let related = match
+    sv_extract_first_element_by_class(main_html, "ev-section-related") {
+    Some(r) => r
+    None => fail("missing ev-section-related")
+  }
   let ref_table = match
-    sv_extract_first_element_by_class(before_archive, "ev-ref-table") {
+    sv_extract_first_element_by_class(related, "ev-ref-table") {
     Some(t) => t
     None => fail("missing ev-ref-table")
   }
@@ -908,76 +1039,153 @@ test "structural viz related table: Related renders edge-classified ref table an
     None => fail("missing tbody in ev-ref-table")
   }
   let rows = sv_extract_elements_by_tag(tbody, "tr")
-  assert_eq(rows.length(), 3)
+  assert_eq(rows.length(), 9)
 
-  assert_true(sv_contains(rows[0], "[[0001]]"))
-  assert_true(sv_contains(rows[0], "ev-edge-depends-on"))
-  assert_true(sv_contains(rows[1], "[[0002]]"))
-  assert_true(sv_contains(rows[1], "[[0003]]"))
-  assert_true(sv_contains(rows[1], "ev-edge-depends-on"))
-  assert_true(sv_contains(rows[2], "[[0009]]"))
-  assert_true(sv_contains(rows[2], "ev-edge-ref"))
+  assert_true(sv_contains(rows[0], "id=\"ev-ref-0001\""))
+  assert_true(sv_contains(rows[0], "<th scope=\"row\">0001</th>"))
+  assert_true(sv_contains(rows[0], "<td>depends-on</td>"))
+  assert_true(
+    sv_contains(
+      rows[0],
+      "読み取り経路の基本方針を前提とする。",
+    ),
+  )
+
+  assert_true(sv_contains(rows[1], "id=\"ev-ref-0002\""))
+  assert_true(sv_contains(rows[1], "<td>depends-on</td>"))
+  assert_true(sv_contains(rows[2], "id=\"ev-ref-0003\""))
+  assert_true(sv_contains(rows[2], "<td>depends-on</td>"))
+  assert_true(sv_contains(rows[7], "id=\"ev-ref-0008\""))
+  assert_true(sv_contains(rows[7], "<td>depends-on</td>"))
+
+  assert_true(sv_contains(rows[8], "id=\"ev-ref-0009\""))
+  assert_true(sv_contains(rows[8], "<th scope=\"row\">0009</th>"))
+  assert_true(sv_contains(rows[8], "<td>mentioned</td>"))
+  assert_true(sv_contains(rows[8], "(ref) 運用監視の参考実装。"))
 
   // Non-matching item is excluded from the table and rendered in a list after it.
   assert_false(sv_contains(ref_table, "補足のみの行"))
-  let table_start = sv_find_substr(before_archive, ref_table, 0)
+  let table_start = sv_find_substr(related, ref_table, 0)
   assert_true(table_start >= 0)
   let after_table = sv_slice(
-    before_archive,
+    related,
     table_start + ref_table.length(),
-    before_archive.length(),
+    related.length(),
   )
   assert_true(sv_contains(after_table, "<ul"))
   assert_true(sv_contains(after_table, "<li>補足のみの行</li>"))
-}
 
-///|
-test "structural viz rail: lenses emit outline rail and Source Archive emits no ev-s anchor IDs" {
-  let html = sv_compile_jp(@ir.RenderOptions::default())
-  let body = sv_extract_body(html)
-
-  assert_true(sv_count(body, "<nav class=\"ev-rail\"") >= 1)
-
-  let archive_idx = sv_find_substr(body, "<section class=\"ev-sections\"", 0)
-  assert_true(archive_idx >= 0)
-  let archive = sv_slice(body, archive_idx, body.length())
-  assert_false(sv_contains(archive, "id=\"ev-s"))
+  // In-text [[0001]] renders as a bracketless link to #ev-ref-0001.
+  assert_true(
+    sv_contains(
+      main_html, "<a class=\"ev-adr-ref\" href=\"#ev-ref-0001\">0001</a>",
+    ),
+  )
+  assert_false(sv_contains(main_html, "[[0001]]"))
 }
 
 ///|
 test "structural viz header: 7+ depends-on refs collapse into ev-meta-more details" {
   let html = sv_compile_jp(@ir.RenderOptions::default())
   let body = sv_extract_body(html)
-  let header = match sv_extract_first_element_by_class(body, "ev-header") {
+  let header = match sv_extract_header(body) {
     Some(h) => h
-    None => fail("missing ev-header")
+    None => fail("missing ev-lineage header")
   }
-  assert_true(sv_contains(header, "<details class=\"ev-meta-more\""))
+  let in_col = match sv_extract_first_element_by_class(header, "ev-in") {
+    Some(c) => c
+    None => fail("missing ev-in column in header")
+  }
+  assert_true(sv_contains(in_col, "ev-edge-depends"))
+  assert_true(sv_contains(in_col, "<details class=\"ev-meta-more\">"))
   let meta_more = match
-    sv_extract_first_element_by_class(header, "ev-meta-more") {
+    sv_extract_first_element_by_class(in_col, "ev-meta-more") {
     Some(d) => d
     None => fail("missing ev-meta-more details element")
   }
-  let summaries = sv_extract_elements_by_tag(meta_more, "summary")
-  assert_eq(summaries.length(), 1)
-  assert_true(sv_contains(summaries[0], "Depends on: 8 ADRs"))
-  assert_true(sv_contains(meta_more, "[[0001]]"))
-  assert_true(sv_contains(meta_more, "[[0008]]"))
+  assert_true(
+    sv_contains(
+      meta_more, "<summary class=\"ev-edge-label\">Depends on (8)</summary>",
+    ),
+  )
+  assert_true(
+    sv_contains(
+      meta_more, "<a class=\"ev-edge-id\" href=\"#ev-ref-0001\">0001</a>",
+    ),
+  )
+  assert_true(
+    sv_contains(
+      meta_more, "<a class=\"ev-edge-id\" href=\"#ev-ref-0008\">0008</a>",
+    ),
+  )
+  assert_false(sv_contains(meta_more, "[[0001]]"))
 
   let expanded = sv_compile_jp({ expand_all: true, })
   let expanded_body = sv_extract_body(expanded)
-  let expanded_header = match
-    sv_extract_first_element_by_class(expanded_body, "ev-header") {
+  let expanded_header = match sv_extract_header(expanded_body) {
     Some(h) => h
-    None => fail("missing ev-header in expanded output")
+    None => fail("missing ev-lineage header in expanded output")
   }
   assert_true(
     sv_contains(expanded_header, "<details class=\"ev-meta-more\" open>"),
   )
+  let expanded_index = match
+    sv_extract_first_element_by_class(expanded_body, "ev-index") {
+    Some(n) => n
+    None => fail("missing ev-index in expanded output")
+  }
+  assert_true(
+    sv_contains(expanded_index, "<details class=\"ev-index-more\" open>"),
+  )
 }
 
 ///|
-test "structural viz invariants: Zero-JS, single style CSP, determinism, and unique IDs hold" {
+test "structural viz completeness: every authored sentence appears once in main and all links resolve" {
+  let html = sv_compile_jp(@ir.RenderOptions::default())
+  let body = sv_extract_body(html)
+  let main_html = match sv_extract_main(body) {
+    Some(m) => m
+    None => fail("missing ev-main container")
+  }
+
+  let single_markers : Array[String] = [
+    "複数ノード間でキャッシュの古い読み取りを防ぐため、決定論的な失効と再同期の規約が必要になった。",
+    "すべてのキャッシュ参照は", "を検証する。", "エポック不一致時は同期フォールバックを実行する。",
+    "検証結果は呼び出し元へ決定論的に返す。", "書き込みノードは失効イベントを単調増加の連番で配信する。",
+    "受信側は連番の欠落を検知したら再同期を要求する。", "再同期処理の上限時間を明示的に固定する。",
+    "タイムアウト超過時は読み取り専用モードへ遷移する。",
+    "内部コードの事実", "読み取り経路のエントリ点は", "に定義されている。",
+    "失効キューの初期化は", "実行時は単一スレッドで動く。",
+    "外部仕様と計測", "一貫性モデルの前提は", "の規定に準拠する。",
+    "案 A を採用する案", "グローバルロックの競合が顕著になり、読み取り遅延が悪化する。",
+    "案 B", "最終的整合性のみでは古い値の読み取りを防げない。",
+    "案 C の比較（2 案を比較し (b) を採用）", "ブロードキャスト送信数がノード数の二乗で増加する。",
+    "エポック番号の軽量照合により通信量を線形に抑える。",
+    "読み取り経路の一貫性が決定論的に保証される。", "障害検知から再同期までの境界条件が明文化される。",
+    "既存のキャッシュクライアントにエポック検証フィールドを追加する必要がある。",
+    "マルチリージョン構成での遅延最適化は後続 ADR へ先送りする。",
+    "3 ノード構成の負荷試験で p99 遅延が 15ms 未満であることを確認する。",
+    "高負荷時の再同期レイテンシ分布。", "障害復旧後のキャッシュウォームアップ時間。",
+    "読み取り経路の基本方針を前提とする。", "運用監視の参考実装。",
+    "補足のみの行",
+  ]
+  for marker in single_markers {
+    assert_eq(sv_count(main_html, marker), 1)
+  }
+  // Shared description for [[0002]]・[[0003]] populates both rows 0002 and 0003 in ev-ref-table.
+  assert_eq(
+    sv_count(
+      main_html, "失効プロトコルの基盤仕様を参照する。",
+    ),
+    2,
+  )
+
+  assert_eq(sv_find_duplicate_html_id(html), None)
+  assert_eq(sv_find_unresolved_fragment_href(html), None)
+}
+
+///|
+test "structural viz invariants: Zero-JS, single style CSP, determinism, and no inputs hold" {
   let html1 = sv_compile_jp(@ir.RenderOptions::default())
   let html2 = sv_compile_jp(@ir.RenderOptions::default())
 
@@ -986,10 +1194,21 @@ test "structural viz invariants: Zero-JS, single style CSP, determinism, and uni
   assert_false(sv_contains_ci(html1, "<script"))
   assert_false(sv_contains_ci(html1, "<form"))
   assert_false(sv_contains_ci(html1, "<details name="))
+  assert_false(sv_contains_ci(html1, "<foreignobject"))
+  assert_false(sv_contains_ci(html1, "<use"))
+  assert_false(sv_contains_ci(html1, "xlink:href"))
+  assert_false(sv_contains_ci(html1, "<input"))
+  assert_false(sv_contains_ci(html1, "<label"))
   assert_eq(sv_count(html1, "<style>"), 1)
   assert_eq(sv_count(html1, "</style>"), 1)
   assert_eq(sv_find_duplicate_html_id(html1), None)
+  assert_eq(sv_find_unresolved_fragment_href(html1), None)
 
+  assert_true(
+    sv_contains(
+      html1, "<head><meta http-equiv=\"Content-Security-Policy\" content=\"",
+    ),
+  )
   let csp = match
     sv_extract_between(
       html1, "<meta http-equiv=\"Content-Security-Policy\" content=\"", "\">",
@@ -1006,68 +1225,106 @@ test "structural viz invariants: Zero-JS, single style CSP, determinism, and uni
 }
 
 ///|
-test "structural viz regression: minimal English ADR omits KPI tiles for missing sections" {
-  let en_minimal =
+test "structural viz promoted alternatives: Decision H3 検討した代替案 becomes its own Alternatives section outside clause list" {
+  let cfg =
+    #|preset: adr
+    #|id_width: 4
+    #|status_values: [proposed, accepted]
+    #|sections:
+    #|  required:
+    #|    - "コンテキスト"
+    #|    - "決定"
+    #|    - "影響とトレードオフ"
+    #|  level: 2
+    #|  ordered: true
+  let src =
     #|---
-    #|title: Use static single-file output
+    #|title: 決定節内の代替案見出しを独立節へ昇格する
     #|date: 2026-06-20
     #|status: accepted
-    #|affected_components:
-    #|  - compiler
     #|---
-    #|# ADR-000090: Use static single-file output
+    #|## コンテキスト
+    #|背景説明。
     #|
-    #|## Status
+    #|## 決定
+    #|決定の要旨。
     #|
-    #|Accepted.
+    #|### 1. 基本方針
+    #|- 方針の詳細。
     #|
-    #|## Context
+    #|### 2. 運用規約
+    #|- 規約の詳細。
     #|
-    #|Single-file artifacts simplify offline review.
+    #|### 検討した代替案
+    #|1. **案 X（棄却）**
+    #|   - 性能が不足する。
+    #|2. **案 Y（採用）**
+    #|   - 要件を満たす。
     #|
-    #|## Decision
+    #|### 3. 移行計画
+    #|- 段階的に切り替える。
     #|
-    #|### 1. Emit one inline stylesheet
-    #|
-    #|- Keep all rules inside a single style element.
-    #|
-    #|### 2. Forbid runtime scripts
-    #|
-    #|- Rely on semantic HTML and CSS state controls only.
-    #|
-    #|## Consequences
-    #|
-    #|### Pros
-    #|
-    #|- Portable standalone HTML output.
-    #|
-    #|### Cons / Tradeoffs
-    #|
-    #|- No dynamic client-side sorting.
-    #|
-  let html = match @compiler.compile(en_minimal, @ir.RenderOptions::default()) {
+    #|## 影響とトレードオフ
+    #|- **得るもの**：一貫した運用。
+  let html = match
+    @compiler.compile_with_config(src, cfg, @ir.RenderOptions::default()) {
     Ok(h) => h
     Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
   }
   let body = sv_extract_body(html)
-  let overview = match sv_extract_panel(body, 1) {
-    Some(p) => p
-    None => fail("missing Overview panel (ev-panel-1)")
-  }
-  assert_true(sv_contains(overview, "class=\"ev-kpis\""))
-  let kpis = match sv_extract_first_element_by_class(overview, "ev-kpis") {
-    Some(k) => k
-    None => fail("missing ev-kpis container")
+  let main_html = match sv_extract_main(body) {
+    Some(m) => m
+    None => fail("missing ev-main container")
   }
 
-  // Present sections get KPI tiles.
-  assert_true(sv_contains(kpis, "ev-kpi-decisions"))
-  assert_true(sv_contains(kpis, "ev-kpi-tradeoffs"))
-  assert_true(sv_contains(kpis, "ev-kpi-unknowns"))
-  assert_false(sv_contains(kpis, "ev-kpi-alert"))
+  let decision = match
+    sv_extract_first_element_by_class(main_html, "ev-section-decision") {
+    Some(d) => d
+    None => fail("missing ev-section-decision")
+  }
+  assert_true(
+    sv_contains(
+      decision, "<p class=\"ev-paragraph ev-lede\">決定の要旨。</p>",
+    ),
+  )
+  let clauses = match
+    sv_extract_first_element_by_class(decision, "ev-clauses") {
+    Some(c) => c
+    None => fail("missing ev-clauses in Decision")
+  }
+  assert_eq(
+    sv_extract_top_elements_by_classes(clauses, ["ev-clause"]).length(),
+    3,
+  )
+  assert_true(sv_contains(clauses, "基本方針"))
+  assert_true(sv_contains(clauses, "運用規約"))
+  assert_true(sv_contains(clauses, "移行計画"))
+  assert_false(sv_contains(clauses, "検討した代替案"))
+  assert_false(sv_contains(decision, "案 X"))
+  assert_false(sv_contains(decision, "案 Y"))
 
-  // Missing sections (Alternatives, Evidence, Related) must not emit KPI tiles.
-  assert_false(sv_contains(kpis, "ev-kpi-options"))
-  assert_false(sv_contains(kpis, "ev-kpi-evidence"))
-  assert_false(sv_contains(kpis, "ev-kpi-related"))
+  let alt = match
+    sv_extract_first_element_by_class(main_html, "ev-section-alternatives") {
+    Some(a) => a
+    None => fail("missing promoted ev-section-alternatives")
+  }
+  assert_true(
+    sv_contains(
+      alt, "<h2 class=\"ev-section-title\" id=\"ev-s2-h3\">検討した代替案</h2>",
+    ),
+  )
+  assert_true(sv_contains(alt, "ev-options"))
+  assert_true(sv_contains(alt, "ev-option-rejected"))
+  assert_true(sv_contains(alt, "案 X"))
+  assert_true(sv_contains(alt, "ev-option-adopted"))
+  assert_true(sv_contains(alt, "案 Y"))
+
+  let index_nav = match sv_extract_first_element_by_class(body, "ev-index") {
+    Some(n) => n
+    None => fail("missing ev-index")
+  }
+  assert_true(sv_contains(index_nav, "href=\"#ev-s2-h3\""))
+  assert_true(sv_contains(index_nav, "<summary>3 clauses</summary>"))
+  assert_eq(sv_find_duplicate_html_id(html), None)
+  assert_eq(sv_find_unresolved_fragment_href(html), None)
 }

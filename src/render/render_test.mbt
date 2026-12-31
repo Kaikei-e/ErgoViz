@@ -165,10 +165,16 @@ fn assert_valid_tag_attributes(
     if i >= len || tag.code_unit_at(i).to_int() == 0x3e {
       break
     }
+    // Permit self-closing SVG tags such as <rect .../> and <line .../>.
+    if tag.code_unit_at(i).to_int() == 0x2f &&
+      i + 1 < len &&
+      tag.code_unit_at(i + 1).to_int() == 0x3e {
+      break
+    }
     let name_start = i
     while i < len {
       let cu = tag.code_unit_at(i).to_int()
-      if cu == 0x3d || cu == 0x20 || cu == 0x3e {
+      if cu == 0x3d || cu == 0x20 || cu == 0x3e || cu == 0x2f {
         break
       }
       i += 1
@@ -209,7 +215,7 @@ fn assert_valid_tag_attributes(
         seen_ids.push(id_val)
       }
       i = close_quote + 1
-    } else if attr_name != "open" && attr_name != "checked" {
+    } else if attr_name != "open" {
       fail("unexpected boolean attribute " + attr_name + " in tag: " + tag)
     }
   }
@@ -221,6 +227,8 @@ fn assert_no_forbidden_patterns(html : String) -> Unit raise {
     "style=\"", "style='", "<script", "<form", "<link", "<img", "<foreignobject",
     "xlink:href", "<use ", "<animate", "<set ", "javascript:", "data:", "vbscript:",
     "url(", "@import", "frame-ancestors", "sandbox", "report-uri", "<details name=",
+    "<input", "<label", "ev-lens", "ev-kpi", "ev-dmap", "ev-quad", "ev-rail", "ev-dep-",
+    "ev-chip",
   ]
   for pat in forbidden {
     if contains_ci(html, pat) {
@@ -316,6 +324,17 @@ fn minimal_doc(
 }
 
 ///|
+fn zero_pad_6(n : Int32) -> String {
+  let s = n.to_string()
+  let buf = StringBuilder(capacity=6)
+  for i = s.length(); i < 6; i = i + 1 {
+    buf.write_char('0')
+  }
+  buf.write_string(s)
+  buf.to_string()
+}
+
+///|
 test "escape_html_text and escape_html_attr escape all HTML special chars and preserve UTF-8" {
   assert_eq(
     @render.escape_html_text("a&b<c>d\"e'f"),
@@ -370,53 +389,60 @@ test "is_allowed_url permits only https, http, mailto, and # fragment" {
 }
 
 ///|
-test "builtin_stylesheet is safe, non-empty, and implements light-only Forest and Mineral CSS" {
+test "builtin_stylesheet satisfies safety, palette, removed-prefix, and component selector contracts" {
   let css = @render.builtin_stylesheet()
-  assert_true(css.length() > 1000)
-  assert_false(contains_ci(css, "</style"))
+  assert_true(css.length() > 0)
+
+  // Forbidden CSS constructs
+  assert_false(contains_ci(css, "prefers-color-scheme"))
   assert_false(contains_ci(css, "url("))
   assert_false(contains_ci(css, "@import"))
+  assert_false(css.contains("</"))
   assert_false(contains_ci(css, "transition: all"))
-  assert_true(css.contains("color-scheme: light;"))
+
+  // Required light-only, print, forced-colors, and reduced-motion rules
+  assert_true(css.contains("color-scheme: light"))
   assert_false(contains_ci(css, "color-scheme: light dark"))
-  assert_false(contains_ci(css, "prefers-color-scheme: dark"))
-  assert_true(css.contains("#0d2621"))
-  assert_true(css.contains("#13352e"))
-  assert_true(css.contains("#1b463d"))
-  assert_true(css.contains("rgba(230, 240, 236, 0.14)"))
-  assert_true(css.contains("#eef2f0"))
-  assert_true(css.contains("#f5f8f6"))
-  assert_true(css.contains("#d4ded9"))
-  assert_true(css.contains("#ffffff"))
-  assert_true(css.contains("#111c19"))
-  assert_true(css.contains("#42544f"))
-  assert_true(css.contains("#f2f7f5"))
-  assert_true(css.contains("#adc5bc"))
-  assert_true(css.contains("#0f766e"))
-  assert_true(css.contains("#0b5d57"))
-  assert_true(css.contains("#eef8f5"))
-  assert_true(css.contains("#5eead4"))
-  assert_true(css.contains("#b45309"))
-  assert_true(css.contains("#fef7e8"))
-  assert_true(css.contains("#be123c"))
-  assert_true(css.contains("#fdf2f4"))
-  assert_true(css.contains("#5b6f68"))
-  assert_false(css.contains("#166534"))
-  assert_false(css.contains("#cfd8d5"))
-  assert_false(css.contains("#f0fdfa"))
-  assert_false(css.contains("#fffbeb"))
-  assert_false(css.contains("#fff1f2"))
-  assert_false(css.contains("#475854"))
-  assert_true(css.contains("tabular-nums"))
-  assert_true(css.contains(":has("))
-  assert_true(css.contains("grid"))
-  assert_true(css.contains("subgrid"))
-  assert_true(css.contains("container-type: inline-size"))
-  assert_true(css.contains("@container"))
-  assert_true(css.contains("prefers-reduced-motion: reduce"))
-  assert_true(css.contains("forced-colors: active"))
   assert_true(css.contains("@media print"))
-  assert_true(css.contains("::details-content"))
+  assert_true(css.contains("forced-colors: active"))
+  assert_true(css.contains("prefers-reduced-motion"))
+
+  // Required Forest and Mineral palette tokens
+  for
+    token in [
+      "#0d2621", "#0f766e", "#b45309", "#be123c", "#111c19", "#42544f", "#ffffff",
+    ] {
+    if !contains_ci(css, token) {
+      fail("missing required palette token: " + token)
+    }
+  }
+
+  // Removed class prefixes from the old console layout must not remain
+  let removed_prefixes = [
+    "ev-lens", "ev-kpi", "ev-unknowns-active", "ev-unknowns-clear", "ev-verdict-card",
+    "ev-revisit-card", "ev-dmap", "ev-quad", "ev-spotlight", "ev-rail", "ev-evidence-index",
+    "ev-telemetry", "ev-badge-status", "ev-chip", "ev-dep-", "ev-flow-svg", "ev-flow-fallback",
+    "ev-flow-zone", "ev-flow-lane", "ev-flow-box", "ev-flow-gate", "ev-flow-arrow",
+    "ev-flow-edge", "ev-options-summary", "ev-option-no", "ev-compare-ref",
+  ]
+  for removed in removed_prefixes {
+    if contains_ci(css, removed) {
+      fail("stylesheet must not contain removed class prefix: " + removed)
+    }
+  }
+
+  // Required component selectors
+  let required_selectors = [
+    ".ev-lineage", ".ev-node", ".ev-title-xl", ".ev-edge", ".ev-open", ".ev-index",
+    ".ev-section", ".ev-clause", ".ev-option", ".ev-ledger", ".ev-entry-gain", ".ev-track",
+    ".ev-stage", ".ev-metric-stack", ".ev-metric-bar", ".ev-ref-table", ".ev-compare-table",
+    ".ev-tree-svg", ".ev-lead-list", ".ev-md-table",
+  ]
+  for sel in required_selectors {
+    if !css.contains(sel) {
+      fail("missing required CSS selector: " + sel)
+    }
+  }
 }
 
 ///|
@@ -552,7 +578,7 @@ test "render_html neutralizes XSS and RAWTEXT style breakout payloads across all
     ],
     span: { line: 30, col: 1, },
   }
-  let compact_flow : @ir.FlowBlock = {
+  let flow : @ir.FlowBlock = {
     title: "F<script>&\"'",
     lanes: [{ id: "l1", label: "Lane<x>", }],
     steps: [
@@ -615,9 +641,10 @@ test "render_html neutralizes XSS and RAWTEXT style breakout payloads across all
       @ir.Block::Table(headers=[[@ir.Inline::Text(payload)]], rows=[
         [[@ir.Inline::Text(payload)]],
       ]),
+      @ir.Block::Compare(cmp),
       @ir.Block::Tree(compact_tree),
       @ir.Block::Tree(large_tree),
-      @ir.Block::Flow(compact_flow),
+      @ir.Block::Flow(flow),
       @ir.Block::Metrics(mb),
     ],
   }
@@ -626,7 +653,7 @@ test "render_html neutralizes XSS and RAWTEXT style breakout payloads across all
     sections=[sec],
     compares=[cmp],
     trees=[compact_tree, large_tree],
-    flows=[compact_flow],
+    flows=[flow],
     metrics=[mb],
     unknowns=[@ir.Block::Paragraph([@ir.Inline::Text(payload)])],
     unknown_items=[payload],
@@ -645,14 +672,13 @@ test "render_html neutralizes XSS and RAWTEXT style breakout payloads across all
     None => fail("missing <style> block")
   }
   let body = body_of(html)
-  assert_true(
-    body.contains(
-      "&lt;/style&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;&quot; onclick=&quot;evil()",
-    ),
-  )
+  let escaped_payload = "&lt;/style&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;&quot; onclick=&quot;evil()"
+  assert_true(body.contains(escaped_payload))
   assert_false(body.contains("<script>"))
   assert_false(body.contains("<img "))
   assert_false(body.contains("onclick=\"evil()"))
+  assert_true(body.contains("Crit " + escaped_payload))
+  assert_true(body.contains("Thr " + escaped_payload))
   assert_true(body.contains("A&lt;script&gt;"))
   assert_true(body.contains("N&quot;&#39;&amp;"))
   assert_true(body.contains("B&lt;/style&gt;"))
@@ -714,322 +740,90 @@ test "render_html enforces URL scheme allowlist and sanitizes blocked links to p
       ]),
     ],
   }
-  let doc = minimal_doc(sections=[sec])
+  let doc = minimal_doc(
+    frontmatter=sample_frontmatter(depends_on=[], supersedes=[]),
+    sections=[sec],
+  )
   let html = @render.render_html(doc, @ir.RenderOptions::default())
   assert_no_forbidden_patterns(html)
   let body = body_of(html)
+  let main_html = match
+    extract_between(body, "<main class=\"ev-main\">", "</main>") {
+    Some(m) => m
+    None => fail("missing <main class=\"ev-main\">")
+  }
 
   assert_true(
-    body.contains(
+    main_html.contains(
       "href=\"https://example.com/spec?a=1&amp;b=2\" rel=\"noopener noreferrer\">Docs</a>",
     ),
   )
   assert_true(
-    body.contains(
+    main_html.contains(
       "href=\"http://example.org\" rel=\"noopener noreferrer\">HTTP</a>",
     ),
   )
   assert_true(
-    body.contains(
+    main_html.contains(
       "href=\"mailto:dev@example.com\" rel=\"noopener noreferrer\">Email</a>",
     ),
   )
-  assert_true(body.contains("href=\"#decision\">Jump nested</a>"))
+  assert_true(main_html.contains("href=\"#decision\">Jump nested</a>"))
 
-  assert_true(body.contains("<span class=\"ev-blocked-link\">BadJS</span>"))
   assert_true(
-    body.contains("<span class=\"ev-blocked-link\">BadMixedCase</span>"),
+    main_html.contains("<span class=\"ev-blocked-link\">BadJS</span>"),
   )
-  assert_true(body.contains("<span class=\"ev-blocked-link\">BadTab</span>"))
-  assert_true(body.contains("<span class=\"ev-blocked-link\">BadData</span>"))
-  assert_true(body.contains("<span class=\"ev-blocked-link\">BadVBS</span>"))
-  // 4 safe links rendered in Lens 4 (Evidence & Context) and 4 in Lens 5 archive.
-  assert_eq(count_substr(body, "<a "), 8)
-
-  // A document with ONLY disallowed links must emit zero <a> tags.
-  let blocked_only = minimal_doc(sections=[
-    {
-      kind: @ir.SectionKind::Context,
-      heading: "Context",
-      blocks: [
-        @ir.Block::Paragraph([
-          @ir.Inline::Link(
-            text=[@ir.Inline::Text("Unsafe")],
-            url="javascript:alert(1)",
-          ),
-        ]),
-      ],
-    },
-  ])
-  let blocked_html = @render.render_html(
-    blocked_only,
-    @ir.RenderOptions::default(),
-  )
-  assert_eq(count_substr(body_of(blocked_html), "<a "), 0)
   assert_true(
-    body_of(blocked_html).contains(
-      "<span class=\"ev-blocked-link\">Unsafe</span>",
-    ),
+    main_html.contains("<span class=\"ev-blocked-link\">BadMixedCase</span>"),
   )
-}
+  assert_true(
+    main_html.contains("<span class=\"ev-blocked-link\">BadTab</span>"),
+  )
+  assert_true(
+    main_html.contains("<span class=\"ev-blocked-link\">BadData</span>"),
+  )
+  assert_true(
+    main_html.contains("<span class=\"ev-blocked-link\">BadVBS</span>"),
+  )
+  // Each section renders once: exactly 4 safe links inside <main>.
+  assert_eq(count_substr(main_html, "<a "), 4)
 
-///|
-test "render_html opens header directly with h1, shows telemetry, unknowns salience, and revisit threshold" {
-  let doc_active = minimal_doc(
-    frontmatter=sample_frontmatter(status=@ir.AdrStatus::Proposed),
-    unknowns=[
-      @ir.Block::BulletList([
-        @ir.ListItem::simple([@ir.Inline::Text("Browser print behavior")]),
-        @ir.ListItem::simple([@ir.Inline::Text("WASM binary size")]),
-      ]),
-    ],
-    unknown_items=["Browser print behavior", "WASM binary size"],
-    revisit_thresholds=[
-      @ir.Block::Paragraph([@ir.Inline::Text("Revisit if bundle exceeds 200KB")]),
-    ],
-    audit={
-      weak_cells: [],
-      uncritical_verdicts: [],
-      unknown_cell_count: 1,
-      has_cons_tradeoffs: true,
-    },
+  // A document with ONLY disallowed links must emit zero <a> tags in <main>.
+  let blocked_only = minimal_doc(
+    frontmatter=sample_frontmatter(depends_on=[], supersedes=[]),
     sections=[
       {
         kind: @ir.SectionKind::Context,
         heading: "Context",
-        blocks: [@ir.Block::Paragraph([@ir.Inline::Text("Background")])],
-      },
-    ],
-  )
-  let html = @render.render_html(doc_active, @ir.RenderOptions::default())
-  assert_no_forbidden_patterns(html)
-  let body = body_of(html)
-
-  // Header opens directly with <h1 class="ev-title"> (no eyebrow kicker above it).
-  assert_true(
-    body.contains(
-      "<header class=\"ev-header\"><div class=\"ev-header-inner\"><h1 class=\"ev-title\">",
-    ),
-  )
-  let h1_pos = find_substr(body, "<h1 class=\"ev-title\">", 0)
-  let meta_pos = find_substr(body, "<div class=\"ev-meta-bar\">", 0)
-  assert_true(h1_pos > 0 && meta_pos > h1_pos)
-  assert_true(body.contains("ev-badge-status ev-status-proposed"))
-  assert_true(
-    body.contains(
-      "<time class=\"ev-date\" datetime=\"2026-12-05\">2026-12-05</time>",
-    ),
-  )
-  assert_true(
-    body.contains("<span class=\"ev-chip ev-chip-ref\">[[000003]]</span>"),
-  )
-  assert_true(body.contains("[[000005]]"))
-  assert_true(body.contains("[[000002]]"))
-  assert_true(body.contains("Unknowns: <strong>3</strong>"))
-  assert_true(body.contains("Refs: <strong>3</strong>"))
-  assert_true(body.contains("Sections: <strong>1</strong>"))
-  assert_true(
-    body.contains("<section class=\"ev-tldr\" aria-label=\"Decision Summary\">"),
-  )
-  assert_true(body.contains("ev-unknowns-card ev-unknowns-active"))
-  // 2 unknown_items + 1 unknown_cell_count = 3
-  assert_true(body.contains("<span class=\"ev-count-badge\">3</span>"))
-  assert_true(body.contains("Browser print behavior"))
-  assert_true(body.contains("1 unknown rating cell (?)"))
-  assert_true(body.contains("Revisit Threshold"))
-  assert_true(body.contains("Revisit if bundle exceeds 200KB"))
-
-  // Header and TL;DR must appear strictly before the first <details>
-  let tldr_pos = find_substr(body, "<section class=\"ev-tldr\"", 0)
-  let details_pos = find_substr(body, "<details ", 0)
-  assert_true(tldr_pos > 0 && details_pos > tldr_pos)
-
-  // Verify remaining lifecycle status badge classes and omitted 0-unknown TL;DR
-  let statuses : Array[(@ir.AdrStatus, String)] = [
-    (@ir.AdrStatus::Accepted, "ev-status-accepted"),
-    (@ir.AdrStatus::Superseded, "ev-status-superseded"),
-    (@ir.AdrStatus::Withdrawn, "ev-status-withdrawn"),
-  ]
-  for pair in statuses {
-    let (st, cls) = pair
-    let b = body_of(
-      @render.render_html(
-        minimal_doc(frontmatter=sample_frontmatter(status=st)),
-        @ir.RenderOptions::default(),
-      ),
-    )
-    assert_true(b.contains("ev-badge-status " + cls))
-    assert_false(b.contains("ev-unknowns-clear"))
-    assert_false(b.contains("No explicit unknowns recorded."))
-    assert_false(b.contains("ev-tldr-grid"))
-    assert_false(b.contains("Revisit Threshold"))
-  }
-}
-
-///|
-test "render_html wires pure-CSS 5-lens radio console and omits empty optional lenses" {
-  // Minimal doc: only Lens 1 (Overview & Flow) and Lens 5 (Graph & Full Text) are active.
-  let sparse = minimal_doc(
-    frontmatter=sample_frontmatter(depends_on=[], supersedes=[]),
-  )
-  let sparse_html = @render.render_html(sparse, @ir.RenderOptions::default())
-  assert_no_forbidden_patterns(sparse_html)
-  let sparse_body = body_of(sparse_html)
-  assert_true(
-    sparse_body.contains(
-      "id=\"ev-lens-1\" name=\"ev-lens\" class=\"ev-lens-input\" checked",
-    ),
-  )
-  assert_false(sparse_body.contains("id=\"ev-lens-2\""))
-  assert_false(sparse_body.contains("id=\"ev-lens-3\""))
-  assert_false(sparse_body.contains("id=\"ev-lens-4\""))
-  assert_true(
-    sparse_body.contains(
-      "id=\"ev-lens-5\" name=\"ev-lens\" class=\"ev-lens-input\">",
-    ),
-  )
-  assert_eq(count_substr(sparse_body, "class=\"ev-lens-tab\""), 2)
-  assert_false(sparse_body.contains("ev-console-expanded"))
-
-  // Full doc: all 5 lenses active, sibling radio ordering guaranteed before bar and panels.
-  let full = minimal_doc(sections=[
-    {
-      kind: @ir.SectionKind::Status,
-      heading: "Status",
-      blocks: [@ir.Block::Paragraph([@ir.Inline::Text("Accepted.")])],
-    },
-    {
-      kind: @ir.SectionKind::Context,
-      heading: "Context",
-      blocks: [@ir.Block::Paragraph([@ir.Inline::Text("Context body.")])],
-    },
-    {
-      kind: @ir.SectionKind::Decision,
-      heading: "Decision",
-      blocks: [@ir.Block::Paragraph([@ir.Inline::Text("Decision body.")])],
-    },
-    {
-      kind: @ir.SectionKind::Alternatives,
-      heading: "Alternatives",
-      blocks: [@ir.Block::Paragraph([@ir.Inline::Text("Option B rejected.")])],
-    },
-    {
-      kind: @ir.SectionKind::Consequences,
-      heading: "Consequences",
-      blocks: [@ir.Block::Paragraph([@ir.Inline::Text("Conseq body.")])],
-    },
-    {
-      kind: @ir.SectionKind::Evidence,
-      heading: "Evidence",
-      blocks: [@ir.Block::Paragraph([@ir.Inline::Text("Bench result.")])],
-    },
-    {
-      kind: @ir.SectionKind::Related,
-      heading: "Related ADRs",
-      blocks: [@ir.Block::Paragraph([@ir.Inline::AdrRef("000003")])],
-    },
-  ])
-  let full_html = @render.render_html(full, @ir.RenderOptions::default())
-  assert_no_forbidden_patterns(full_html)
-  let full_body = body_of(full_html)
-  assert_eq(count_substr(full_body, "class=\"ev-lens-tab\""), 5)
-  assert_true(full_body.contains("id=\"ev-lens-1\""))
-  assert_true(full_body.contains("id=\"ev-lens-2\""))
-  assert_true(full_body.contains("id=\"ev-lens-3\""))
-  assert_true(full_body.contains("id=\"ev-lens-4\""))
-  assert_true(full_body.contains("id=\"ev-lens-5\""))
-
-  let r5_pos = find_substr(full_body, "id=\"ev-lens-5\"", 0)
-  let bar_pos = find_substr(full_body, "<div class=\"ev-lens-bar-wrap\">", 0)
-  let panels_pos = find_substr(
-    full_body, "<main class=\"ev-main ev-lens-panels\">", 0,
-  )
-  assert_true(r5_pos > 0 && bar_pos > r5_pos && panels_pos > bar_pos)
-  assert_true(full_body.contains("Overview &amp; Flow"))
-  assert_true(full_body.contains("Alternatives"))
-  assert_true(full_body.contains("Tradeoffs &amp; Unknowns"))
-  assert_true(full_body.contains("Evidence &amp; Context"))
-  assert_true(full_body.contains("Graph &amp; Full Text"))
-
-  // expand_all adds ev-console-expanded class.
-  let exp_body = body_of(@render.render_html(full, { expand_all: true, }))
-  assert_true(
-    exp_body.contains("<div class=\"ev-console ev-console-expanded\">"),
-  )
-}
-
-///|
-test "render_html renders 4-quadrant tradeoffs and pure-CSS unknowns spotlight toggle" {
-  let doc = minimal_doc(
-    sections=[
-      {
-        kind: @ir.SectionKind::Consequences,
-        heading: "Consequences",
         blocks: [
-          @ir.Block::Paragraph([@ir.Inline::Text("Full consequences prose.")]),
+          @ir.Block::Paragraph([
+            @ir.Inline::Link(
+              text=[@ir.Inline::Text("Unsafe")],
+              url="javascript:alert(1)",
+            ),
+          ]),
         ],
       },
     ],
-    pros=[@ir.Block::Paragraph([@ir.Inline::Text("Zero JS footprint.")])],
-    cons_tradeoffs=[
-      @ir.Block::Paragraph([@ir.Inline::Text("Static CSS tabs only.")]),
-    ],
-    risks=[@ir.Block::Paragraph([@ir.Inline::Text("Wide tables scroll.")])],
-    unknown_items=["Mobile Safari print margin"],
-    revisit_thresholds=[
-      @ir.Block::Paragraph([@ir.Inline::Text("Revisit if CSS > 64KB.")]),
-    ],
-    audit={
-      weak_cells: [],
-      uncritical_verdicts: [],
-      unknown_cell_count: 1,
-      has_cons_tradeoffs: true,
-    },
   )
-  let html = @render.render_html(doc, @ir.RenderOptions::default())
-  assert_no_forbidden_patterns(html)
-  let body = body_of(html)
-
-  let chk_pos = find_substr(
-    body, "<input type=\"checkbox\" id=\"ev-spotlight-unknowns\" class=\"ev-spotlight-input\">",
-    0,
+  let blocked_html = @render.render_html(
+    blocked_only,
+    @ir.RenderOptions::default(),
   )
-  let lbl_pos = find_substr(
-    body, "<label for=\"ev-spotlight-unknowns\" class=\"ev-spotlight-toggle\">",
-    0,
+  assert_no_forbidden_patterns(blocked_html)
+  let blocked_main = match
+    extract_between(
+      body_of(blocked_html),
+      "<main class=\"ev-main\">",
+      "</main>",
+    ) {
+    Some(m) => m
+    None => fail("missing <main class=\"ev-main\"> in blocked_only")
+  }
+  assert_eq(count_substr(blocked_main, "<a "), 0)
+  assert_true(
+    blocked_main.contains("<span class=\"ev-blocked-link\">Unsafe</span>"),
   )
-  let grid_pos = find_substr(body, "<div class=\"ev-quad-grid\">", 0)
-  assert_true(chk_pos > 0 && lbl_pos > chk_pos && grid_pos > lbl_pos)
-  assert_true(body.contains("Spotlight unknowns &amp; gates"))
-  assert_true(body.contains("ev-quad ev-quad-gains ev-quad-dim"))
-  assert_true(body.contains("ev-quad ev-quad-losses ev-quad-dim"))
-  assert_true(body.contains("ev-quad ev-quad-risks ev-quad-focus"))
-  assert_true(body.contains("ev-quad ev-quad-unknowns ev-quad-focus"))
-  assert_true(body.contains("Zero JS footprint."))
-  assert_true(body.contains("Static CSS tabs only."))
-  assert_true(body.contains("Wide tables scroll."))
-  assert_true(body.contains("Mobile Safari print margin"))
-  assert_true(body.contains("Revisit if CSS &gt; 64KB."))
-  assert_true(body.contains("<details class=\"ev-conseq-full\">"))
-  assert_false(body.contains("<details class=\"ev-conseq-full\" open>"))
-
-  let exp_body = body_of(@render.render_html(doc, { expand_all: true, }))
-  assert_true(exp_body.contains("<details class=\"ev-conseq-full\" open>"))
-
-  // Without structured slots, Consequences renders inline with no spotlight toggle.
-  let plain_conseq = minimal_doc(sections=[
-    {
-      kind: @ir.SectionKind::Consequences,
-      heading: "Consequences",
-      blocks: [@ir.Block::Paragraph([@ir.Inline::Text("Plain prose only.")])],
-    },
-  ])
-  let plain_body = body_of(
-    @render.render_html(plain_conseq, @ir.RenderOptions::default()),
-  )
-  assert_false(plain_body.contains("ev-spotlight-unknowns"))
-  assert_false(plain_body.contains("ev-quad-grid"))
-  assert_true(plain_body.contains("Plain prose only."))
 }
 
 ///|
@@ -1086,7 +880,7 @@ test "render_html renders 2-column bold-lead lists and wraps nested tables in ev
   assert_no_forbidden_patterns(html)
   let body = body_of(html)
 
-  // Only the qualifying list in Lens 1 gets ev-lead-list (Source Archive stays verbatim).
+  // Only the qualifying list gets ev-lead-list and every block renders once.
   assert_eq(count_substr(body, "<ul class=\"ev-list ev-lead-list\">"), 1)
   assert_eq(count_substr(body, "<div class=\"ev-lead-key\">"), 2)
   assert_true(body.contains("ev-lead-row ev-lead-row-plain"))
@@ -1095,360 +889,12 @@ test "render_html renders 2-column bold-lead lists and wraps nested tables in ev
       "<div class=\"ev-lead-val\"><div class=\"ev-table-scroll\"><table class=\"ev-md-table\">",
     ),
   )
-  // Both Lens 1 and Lens 5 archive wrap the nested table in ev-table-scroll.
   assert_eq(
     count_substr(
       body, "<div class=\"ev-table-scroll\"><table class=\"ev-md-table\">",
     ),
-    2,
+    1,
   )
-}
-
-///|
-test "render_html renders ev-flow compact swimlane SVG and HTML fallback with XSS safety" {
-  let flow : @ir.FlowBlock = {
-    title: "Staged Migration",
-    lanes: [
-      { id: "go", label: "Go Binary", },
-      { id: "py", label: "Python Guard", },
-    ],
-    steps: [
-      {
-        id: "s1",
-        label: "Compare",
-        lane: Some("py"),
-        note: Some("0 mismatches"),
-        kind: @ir.FlowStepKind::Start,
-        zone: @ir.FlowZone::Reversible,
-      },
-      {
-        id: "g1",
-        label: "Gate a-d",
-        lane: None,
-        note: Some("All checks"),
-        kind: @ir.FlowStepKind::Gate,
-        zone: @ir.FlowZone::Gate,
-      },
-      {
-        id: "s2",
-        label: "Retire Py",
-        lane: Some("go"),
-        note: None,
-        kind: @ir.FlowStepKind::End,
-        zone: @ir.FlowZone::Irreversible,
-      },
-    ],
-    edges: [
-      { from: "s1", to: "g1", label: Some("verify"), },
-      { from: "g1", to: "s2", label: None, },
-      { from: "s2", to: "s1", label: Some("rollback"), },
-    ],
-    span: { line: 10, col: 1, },
-  }
-  let doc = minimal_doc(flows=[flow], sections=[
-    {
-      kind: @ir.SectionKind::Context,
-      heading: "Context",
-      blocks: [@ir.Block::Flow(flow)],
-    },
-  ])
-  let html = @render.render_html(doc, @ir.RenderOptions::default())
-  assert_no_forbidden_patterns(html)
-  let body = body_of(html)
-
-  // Surfaced in Lens 1 spotlight + Lens 4 Context + Lens 5 archive = 3 SVGs, all with unique IDs.
-  assert_eq(count_substr(body, "<svg class=\"ev-flow-svg\""), 3)
-  assert_true(body.contains("ev-flow-zone-reversible"))
-  assert_true(body.contains("ev-flow-zone-gate"))
-  assert_true(body.contains("ev-flow-zone-irreversible"))
-  assert_true(body.contains("ev-flow-lane-bg"))
-  assert_true(body.contains("ev-flow-lane-label"))
-  assert_true(body.contains("ev-flow-box-gate"))
-  assert_true(body.contains("ev-flow-gate-cap"))
-  assert_true(body.contains("<polygon class=\"ev-flow-arrow\""))
-  assert_true(body.contains("verify"))
-  assert_true(body.contains("rollback"))
-  assert_true(body.contains("Flows: <strong>1</strong>"))
-
-  // Large flow (13 steps > compact max_steps 12) falls back to accessible HTML <ol>.
-  let many_steps : Array[@ir.FlowStep] = []
-  let many_edges : Array[@ir.FlowEdge] = []
-  for i = 1; i <= 13; i = i + 1 {
-    let sid = "s" + i.to_string()
-    many_steps.push({
-      id: sid,
-      label: "Step <" + i.to_string() + ">",
-      lane: Some("main"),
-      note: if i == 1 {
-        Some("First & initial")
-      } else {
-        None
-      },
-      kind: if i == 1 {
-        @ir.FlowStepKind::Start
-      } else {
-        @ir.FlowStepKind::Step
-      },
-      zone: if i <= 12 {
-        @ir.FlowZone::Reversible
-      } else {
-        @ir.FlowZone::Irreversible
-      },
-    })
-    if i > 1 {
-      many_edges.push({
-        from: "s" + (i - 1).to_string(),
-        to: sid,
-        label: Some("go<" + i.to_string() + ">"),
-      })
-    }
-  }
-  let big_flow : @ir.FlowBlock = {
-    title: "Oversized <Flow>",
-    lanes: [{ id: "main", label: "Main <Lane>", }],
-    steps: many_steps,
-    edges: many_edges,
-    span: { line: 50, col: 1, },
-  }
-  let big_html = @render.render_html(
-    minimal_doc(flows=[big_flow]),
-    @ir.RenderOptions::default(),
-  )
-  assert_no_forbidden_patterns(big_html)
-  let big_body = body_of(big_html)
-  assert_false(big_body.contains("<svg class=\"ev-flow-svg\""))
-  assert_true(big_body.contains("<ol class=\"ev-flow-fallback\">"))
-  assert_true(big_body.contains("Oversized &lt;Flow&gt;"))
-  assert_true(big_body.contains("Step &lt;13&gt;"))
-  assert_true(big_body.contains("Main &lt;Lane&gt;"))
-  assert_true(big_body.contains("First &amp; initial"))
-  assert_true(big_body.contains("go&lt;2&gt;"))
-}
-
-///|
-test "render_html renders ev-metrics stacked breakdown, range bars, and clamped vs unclamped threshold" {
-  let clamped_mb : @ir.MetricsBlock = {
-    title: "Hook Latency",
-    unit: Some("ms"),
-    breakdown: [
-      {
-        label: "Both deny",
-        value_milli: 977000L,
-        raw_value: "977",
-        tone: @ir.MetricTone::Accent,
-      },
-      {
-        label: "Both allow",
-        value_milli: 820000L,
-        raw_value: "820",
-        tone: @ir.MetricTone::Ok,
-      },
-      {
-        label: "Exceptions",
-        value_milli: 2000L,
-        raw_value: "2",
-        tone: @ir.MetricTone::Warn,
-      },
-    ],
-    bars: [
-      {
-        label: "Go direct",
-        value: @ir.MetricBarValue::Range(
-          min_milli=7000L,
-          max_milli=18000L,
-          raw_min="7",
-          raw_max="18",
-        ),
-        note: Some("10 runs"),
-        tone: @ir.MetricTone::Ok,
-      },
-      {
-        label: "Python pyenv",
-        value: @ir.MetricBarValue::Range(
-          min_milli=119000L,
-          max_milli=456000L,
-          raw_min="119",
-          raw_max="456",
-        ),
-        note: None,
-        tone: @ir.MetricTone::Danger,
-      },
-    ],
-    threshold: Some({
-      value_milli: 10000000L,
-      raw_value: "10000",
-      label: Some("Timeout"),
-    }),
-    span: { line: 20, col: 1, },
-  }
-  let html = @render.render_html(
-    minimal_doc(metrics=[clamped_mb], sections=[
-      {
-        kind: @ir.SectionKind::Evidence,
-        heading: "Evidence",
-        blocks: [@ir.Block::Metrics(clamped_mb)],
-      },
-    ]),
-    @ir.RenderOptions::default(),
-  )
-  assert_no_forbidden_patterns(html)
-  let body = body_of(html)
-
-  assert_true(body.contains("Metrics: <strong>1</strong>"))
-  assert_true(body.contains("ev-metrics-breakdown-svg"))
-  assert_true(body.contains("ev-metric-seg-accent"))
-  assert_true(body.contains("ev-metric-seg-ok"))
-  assert_true(body.contains("ev-metric-seg-warn"))
-  assert_true(body.contains("ev-metric-seg-danger"))
-  assert_true(body.contains("54.3%"))
-  assert_true(body.contains("45.6%"))
-  assert_true(body.contains("0.1%"))
-  assert_true(body.contains("ev-metrics-bars-svg"))
-  assert_true(body.contains("ev-metric-bar-range"))
-  assert_true(body.contains("7\u{2013}18 ms"))
-  assert_true(body.contains("119\u{2013}456 ms"))
-  assert_true(body.contains("10 runs"))
-  assert_true(body.contains("ev-metric-threshold-clamped"))
-  assert_true(body.contains("ev-metric-break"))
-  assert_true(body.contains("limit -&gt; Timeout (10000 ms)"))
-
-  // Unclamped threshold (within 2x of max bar) omits break indicator and "limit ->".
-  let unclamped_mb : @ir.MetricsBlock = {
-    title: "Build Time",
-    unit: Some("s"),
-    breakdown: [],
-    bars: [
-      {
-        label: "Cold build",
-        value: @ir.MetricBarValue::Single(value_milli=5360L, raw="5.36"),
-        note: None,
-        tone: @ir.MetricTone::Neutral,
-      },
-    ],
-    threshold: Some({
-      value_milli: 10000L,
-      raw_value: "10",
-      label: Some("Budget"),
-    }),
-    span: { line: 40, col: 1, },
-  }
-  let unclamped_body = body_of(
-    @render.render_html(
-      minimal_doc(metrics=[unclamped_mb]),
-      @ir.RenderOptions::default(),
-    ),
-  )
-  assert_true(unclamped_body.contains("ev-metric-threshold"))
-  assert_false(unclamped_body.contains("ev-metric-threshold-clamped"))
-  assert_false(unclamped_body.contains("limit -&gt;"))
-  assert_true(unclamped_body.contains("Budget (10 s)"))
-  assert_true(unclamped_body.contains("5.36 s"))
-}
-
-///|
-test "render_html generates ADR dependency graph SVG with priority dedup, lex sort, two-col, and >24 fallback" {
-  // Duplicate ID "000002" in all 3 lists -> supersedes wins.
-  // Duplicate ID "000010" in depends_on and adr_refs -> depends-on wins.
-  // Lex order (NOT shortlex!): "000010" < "0002" because '0' < '2' at index 3.
-  let doc = minimal_doc(
-    frontmatter=sample_frontmatter(supersedes=["000002"], depends_on=[
-      "0002", "000002", "000010",
-    ]),
-    adr_refs=["000010", "000002", "000005"],
-  )
-  let html = @render.render_html(doc, @ir.RenderOptions::default())
-  assert_no_forbidden_patterns(html)
-  let body = body_of(html)
-
-  assert_true(body.contains("<svg class=\"ev-dep-svg\" role=\"img\""))
-  assert_true(body.contains("Refs: <strong>4</strong>"))
-  assert_true(
-    body.contains(
-      "4 related ADR references (1 supersedes, 2 depends-on, 1 body references)",
-    ),
-  )
-  let svg = match extract_between(body, "<svg class=\"ev-dep-svg\"", "</svg>") {
-    Some(s) => s
-    None => fail("missing dep graph svg")
-  }
-  let pos_000002 = find_substr(svg, "[[000002]]", 0)
-  let pos_000005 = find_substr(svg, "[[000005]]", 0)
-  let pos_000010 = find_substr(svg, "[[000010]]", 0)
-  let pos_0002 = find_substr(svg, "[[0002]]", 0)
-  assert_true(
-    pos_000002 > 0 &&
-    pos_000005 > pos_000002 &&
-    pos_000010 > pos_000005 &&
-    pos_0002 > pos_000010,
-  )
-  assert_eq(count_substr(svg, "[[000002]]"), 1)
-  assert_eq(count_substr(svg, "[[000010]]"), 1)
-  assert_true(svg.contains("Current ADR"))
-  assert_true(svg.contains("<polygon class=\"ev-dep-arrow "))
-
-  // 14 unique refs (> 12, <= 24): compact balanced two-column SVG with both left & right arrows.
-  let refs_14 : Array[String] = []
-  for i = 1; i <= 14; i = i + 1 {
-    let s = if i < 10 {
-      "00000" + i.to_string()
-    } else {
-      "0000" + i.to_string()
-    }
-    refs_14.push(s)
-  }
-  let doc_14 = minimal_doc(
-    frontmatter=sample_frontmatter(depends_on=[], supersedes=[]),
-    adr_refs=refs_14,
-  )
-  let html_14 = @render.render_html(doc_14, @ir.RenderOptions::default())
-  assert_no_forbidden_patterns(html_14)
-  let body_14 = body_of(html_14)
-  assert_true(body_14.contains("<svg class=\"ev-dep-svg\""))
-  assert_eq(count_substr(body_14, "<polygon class=\"ev-dep-arrow "), 14)
-  let dep_inputs_14 : Array[@layout.DepNodeInput] = []
-  for id in refs_14 {
-    dep_inputs_14.push({ id, role: "ref", })
-  }
-  let laid_14 = @layout.layout_dep_graph(
-    dep_inputs_14, "Current ADR", "proposed",
-  )
-  let mut cur_left_14 : Int32 = 0
-  let mut cur_right_14 : Int32 = 0
-  for n in laid_14.nodes {
-    if n.is_current {
-      cur_left_14 = n.x
-      cur_right_14 = n.x + n.width
-      break
-    }
-  }
-  // Left-column arrow points right (base at cur_left - 8); right-column points left (base at cur_right + 8).
-  assert_true(body_14.contains("points=\"\{cur_left_14},"))
-  assert_true(body_14.contains(" \{cur_left_14 - 8},"))
-  assert_true(body_14.contains("points=\"\{cur_right_14},"))
-  assert_true(body_14.contains(" \{cur_right_14 + 8},"))
-
-  // 25 unique refs (> 24): falls back to grouped HTML ledger.
-  let refs_25 : Array[String] = []
-  for i = 1; i <= 25; i = i + 1 {
-    let s = if i < 10 {
-      "00000" + i.to_string()
-    } else {
-      "0000" + i.to_string()
-    }
-    refs_25.push(s)
-  }
-  let doc_25 = minimal_doc(
-    frontmatter=sample_frontmatter(supersedes=["000001"], depends_on=["000002"]),
-    adr_refs=refs_25,
-  )
-  let html_25 = @render.render_html(doc_25, @ir.RenderOptions::default())
-  assert_no_forbidden_patterns(html_25)
-  let body_25 = body_of(html_25)
-  assert_false(body_25.contains("<svg class=\"ev-dep-svg\""))
-  assert_true(body_25.contains("<div class=\"ev-dep-fallback\">"))
-  assert_true(body_25.contains("Supersedes (1)"))
-  assert_true(body_25.contains("Depends on (1)"))
-  assert_true(body_25.contains("Referenced in body (23)"))
 }
 
 ///|
@@ -1477,7 +923,7 @@ test "render_html renders ev-compare semantic table, dual-encoded pips, and excl
     span: { line: 12, col: 1, },
   }
   // Weak cells present AND uncritical_verdicts also populated for compare 0:
-  // pre-attentive budget MUST suppress ev-audit-notice for compare 0!
+  // pre-attentive budget MUST suppress ev-audit-notice inside compare 0!
   let doc_weak = minimal_doc(
     compares=[cmp_jp],
     sections=[
@@ -1494,14 +940,14 @@ test "render_html renders ev-compare semantic table, dual-encoded pips, and excl
           criterion_index: 1,
           criterion_name: "実装コスト",
           verdict_rating: @ir.CompareRating::Low("低"),
-          reason: "verdict is low",
+          reason: "low_rating",
         },
         {
           compare_index: 0,
           criterion_index: 2,
           criterion_name: "将来互換",
           verdict_rating: @ir.CompareRating::Unknown,
-          reason: "verdict is unknown",
+          reason: "unknown_rating",
         },
       ],
       uncritical_verdicts: [
@@ -1515,6 +961,9 @@ test "render_html renders ev-compare semantic table, dual-encoded pips, and excl
   assert_no_forbidden_patterns(html_weak)
   let body_weak = body_of(html_weak)
 
+  assert_true(
+    body_weak.contains("<figure class=\"ev-compare-figure\" id=\"ev-cmp-1\">"),
+  )
   assert_eq(count_substr(body_weak, "<table class=\"ev-compare-table\">"), 1)
   assert_true(body_weak.contains("<caption "))
   assert_true(body_weak.contains("<thead>"))
@@ -1525,18 +974,16 @@ test "render_html renders ev-compare semantic table, dual-encoded pips, and excl
   assert_true(body_weak.contains("Recommended"))
   assert_eq(count_substr(body_weak, "ev-cell-weak"), 2)
   assert_false(body_weak.contains("ev-audit-notice"))
+
+  // Header links recommended option, weak rating, and unknown cell to #ev-cmp-1
   assert_true(
     body_weak.contains(
-      "2 weak or unknown verdict criteria flagged in Alternatives.",
+      "<p class=\"ev-choice\">Recommended: <a href=\"#ev-cmp-1\">方式A</a></p>",
     ),
   )
-
-  // Compare matrix in Lens 2 appears strictly before Lens 5 <details>
-  let table_pos = find_substr(
-    body_weak, "<table class=\"ev-compare-table\">", 0,
-  )
-  let details_pos = find_substr(body_weak, "<details ", 0)
-  assert_true(table_pos > 0 && details_pos > table_pos)
+  assert_true(body_weak.contains("<div class=\"ev-open ev-open-weak\">"))
+  assert_true(body_weak.contains("実装コスト: 低"))
+  assert_true(body_weak.contains("1 cell rated ? in the comparison"))
 
   // Dual-encoded pips: 6 cells = 2 High (6 on), 2 Mid (4 on, 2 off), 1 Low (1 on, 2 off), 1 Unknown (3 unknown)
   assert_eq(
@@ -1573,24 +1020,40 @@ test "render_html renders ev-compare semantic table, dual-encoded pips, and excl
     verdict_index: 0,
     span: { line: 40, col: 1, },
   }
-  let doc_mixed = minimal_doc(compares=[cmp_jp, cmp_en], audit={
-    weak_cells: [
+  let doc_mixed = minimal_doc(
+    compares=[cmp_jp, cmp_en],
+    sections=[
       {
-        compare_index: 0,
-        criterion_index: 1,
-        criterion_name: "実装コスト",
-        verdict_rating: @ir.CompareRating::Low("低"),
-        reason: "verdict is low",
+        kind: @ir.SectionKind::Alternatives,
+        heading: "Alternatives",
+        blocks: [@ir.Block::Compare(cmp_jp), @ir.Block::Compare(cmp_en)],
       },
     ],
-    uncritical_verdicts: [
-      { compare_index: 1, verdict_key: "a", verdict_label: "Pure WASM", },
-    ],
-    unknown_cell_count: 1,
-    has_cons_tradeoffs: false,
-  })
-  let body_mixed = body_of(
-    @render.render_html(doc_mixed, @ir.RenderOptions::default()),
+    audit={
+      weak_cells: [
+        {
+          compare_index: 0,
+          criterion_index: 1,
+          criterion_name: "実装コスト",
+          verdict_rating: @ir.CompareRating::Low("低"),
+          reason: "low_rating",
+        },
+      ],
+      uncritical_verdicts: [
+        { compare_index: 1, verdict_key: "a", verdict_label: "Pure WASM", },
+      ],
+      unknown_cell_count: 1,
+      has_cons_tradeoffs: false,
+    },
+  )
+  let html_mixed = @render.render_html(doc_mixed, @ir.RenderOptions::default())
+  assert_no_forbidden_patterns(html_mixed)
+  let body_mixed = body_of(html_mixed)
+  assert_true(
+    body_mixed.contains("<figure class=\"ev-compare-figure\" id=\"ev-cmp-1\">"),
+  )
+  assert_true(
+    body_mixed.contains("<figure class=\"ev-compare-figure\" id=\"ev-cmp-2\">"),
   )
   assert_eq(count_substr(body_mixed, "<table class=\"ev-compare-table\">"), 2)
   assert_eq(count_substr(body_mixed, "ev-cell-weak"), 1)
@@ -1604,6 +1067,10 @@ test "render_html renders ev-compare semantic table, dual-encoded pips, and excl
     body_mixed.contains("<span class=\"ev-rating-label\">high</span>"),
   )
   assert_true(body_mixed.contains("<span class=\"ev-rating-label\">low</span>"))
+  assert_true(body_mixed.contains("実装コスト: 低"))
+  assert_true(
+    body_mixed.contains("Every criterion rates the recommended option highest"),
+  )
 }
 
 ///|
@@ -1675,11 +1142,13 @@ test "render_html renders all 3 ev-tree branches: flat list, compact SVG, and la
   assert_no_forbidden_patterns(html_flat)
   let body_flat = body_of(html_flat)
   assert_true(
-    body_flat.contains("<figure class=\"ev-tree-figure ev-tree-flat\">"),
+    body_flat.contains(
+      "<figure class=\"ev-figure ev-tree-figure ev-tree-flat\">",
+    ),
   )
   assert_true(
     body_flat.contains(
-      "<figcaption class=\"ev-tree-caption\">Pipeline Stages</figcaption>",
+      "<figcaption class=\"ev-figure-caption\">Pipeline Stages</figcaption>",
     ),
   )
   assert_true(body_flat.contains("<ul class=\"ev-flat-list\">"))
@@ -1687,7 +1156,7 @@ test "render_html renders all 3 ev-tree branches: flat list, compact SVG, and la
   assert_false(body_flat.contains("<svg class=\"ev-tree-svg\""))
   assert_false(body_flat.contains("ev-tree-ortho"))
 
-  // 2. Compact inline SVG branch (2 trees rendered in Lens 1 and Lens 5 archive with 4 unique IDs)
+  // 2. Compact inline SVG branch (2 trees rendered once each with unique IDs)
   let html_compact = @render.render_html(
     minimal_doc(
       frontmatter=sample_frontmatter(depends_on=[], supersedes=[]),
@@ -1707,19 +1176,19 @@ test "render_html renders all 3 ev-tree branches: flat list, compact SVG, and la
   )
   assert_no_forbidden_patterns(html_compact)
   let body_compact = body_of(html_compact)
-  assert_eq(count_substr(body_compact, "<svg class=\"ev-tree-svg\""), 4)
+  assert_true(
+    body_compact.contains(
+      "<figure class=\"ev-figure ev-tree-figure ev-tree-compact\">",
+    ),
+  )
+  assert_true(body_compact.contains("<div class=\"ev-svg-scroll\">"))
+  assert_eq(count_substr(body_compact, "<svg class=\"ev-tree-svg\""), 2)
   assert_true(body_compact.contains("role=\"img\""))
   assert_true(
     body_compact.contains("aria-labelledby=\"ev-tree-title-1 ev-tree-desc-1\""),
   )
   assert_true(
     body_compact.contains("aria-labelledby=\"ev-tree-title-2 ev-tree-desc-2\""),
-  )
-  assert_true(
-    body_compact.contains("aria-labelledby=\"ev-tree-title-3 ev-tree-desc-3\""),
-  )
-  assert_true(
-    body_compact.contains("aria-labelledby=\"ev-tree-title-4 ev-tree-desc-4\""),
   )
   assert_true(
     body_compact.contains("<title id=\"ev-tree-title-1\">Compiler</title>"),
@@ -1763,6 +1232,11 @@ test "render_html renders all 3 ev-tree branches: flat list, compact SVG, and la
   )
   assert_no_forbidden_patterns(html_large)
   let body_large = body_of(html_large)
+  assert_true(
+    body_large.contains(
+      "<figure class=\"ev-figure ev-tree-figure ev-tree-large\">",
+    ),
+  )
   assert_true(body_large.contains("<ul class=\"ev-tree-ortho\">"))
   assert_true(
     body_large.contains(
@@ -1775,54 +1249,56 @@ test "render_html renders all 3 ev-tree branches: flat list, compact SVG, and la
 
 ///|
 test "render_html supports Zero-JS details progressive disclosure and expand_all flag" {
-  let doc = minimal_doc(sections=[
-    {
-      kind: @ir.SectionKind::Status,
-      heading: "Status",
-      blocks: [@ir.Block::Paragraph([@ir.Inline::Text("Proposed")])],
-    },
-    {
-      kind: @ir.SectionKind::Context,
-      heading: "Context",
-      blocks: [
-        @ir.Block::Paragraph([@ir.Inline::Text("First")]),
-        @ir.Block::OrderedList([
-          {
-            inlines: [@ir.Inline::Text("Step 1")],
-            children: [
-              @ir.Block::BulletList([
-                @ir.ListItem::simple([@ir.Inline::Text("Detail A")]),
-              ]),
-            ],
-          },
-        ]),
-        @ir.Block::Heading(
-          level=3,
-          text=[@ir.Inline::Text("Subheading")],
-          raw_text="Subheading",
-        ),
-      ],
-    },
-    {
-      kind: @ir.SectionKind::Consequences,
-      heading: "Consequences",
-      blocks: [],
-    },
-  ])
+  let seven_ids = [
+    "000001", "000002", "000003", "000004", "000005", "000006", "000007",
+  ]
+  let doc = minimal_doc(
+    frontmatter=sample_frontmatter(depends_on=seven_ids, supersedes=[]),
+    sections=[
+      {
+        kind: @ir.SectionKind::Context,
+        heading: "Context",
+        blocks: [
+          @ir.Block::Paragraph([@ir.Inline::Text("First")]),
+          @ir.Block::OrderedList([
+            {
+              inlines: [@ir.Inline::Text("Step 1")],
+              children: [
+                @ir.Block::BulletList([
+                  @ir.ListItem::simple([@ir.Inline::Text("Detail A")]),
+                ]),
+              ],
+            },
+          ]),
+          @ir.Block::Heading(
+            level=3,
+            text=[@ir.Inline::Text("Subheading One")],
+            raw_text="Subheading One",
+          ),
+          @ir.Block::Heading(
+            level=3,
+            text=[@ir.Inline::Text("Subheading Two")],
+            raw_text="Subheading Two",
+          ),
+        ],
+      },
+      {
+        kind: @ir.SectionKind::Consequences,
+        heading: "Consequences",
+        blocks: [],
+      },
+    ],
+  )
   let html_default = @render.render_html(doc, @ir.RenderOptions::default())
   assert_no_forbidden_patterns(html_default)
   let body_default = body_of(html_default)
-  assert_eq(count_substr(body_default, "<details class=\"ev-section\">"), 3)
-  assert_eq(
-    count_substr(body_default, "<details class=\"ev-section\" open>"),
-    0,
-  )
-  assert_true(body_default.contains("(1 block)"))
-  assert_true(body_default.contains("(3 blocks)"))
-  assert_true(body_default.contains("(0 blocks)"))
+  assert_eq(count_substr(body_default, "<details "), 2)
+  assert_eq(count_substr(body_default, "<details class=\"ev-meta-more\">"), 1)
+  assert_eq(count_substr(body_default, "<details class=\"ev-index-more\">"), 1)
+  assert_eq(count_substr(body_default, " open>"), 0)
   assert_true(
     body_default.contains(
-      "<ol class=\"ev-list ev-list-ordered\"><li>Step 1<ul class=\"ev-list\"><li>Detail A</li></ul></li></ol>",
+      "<ol class=\"ev-list ev-list-ordered\"><li id=\"ev-s1-b2-i1\">Step 1<ul class=\"ev-list\"><li>Detail A</li></ul></li></ol>",
     ),
   )
 
@@ -1844,12 +1320,28 @@ test "render_html supports Zero-JS details progressive disclosure and expand_all
   let html_expanded = @render.render_html(doc, { expand_all: true, })
   assert_no_forbidden_patterns(html_expanded)
   let body_expanded = body_of(html_expanded)
+  assert_eq(count_substr(body_expanded, "<details "), 2)
   assert_eq(
-    count_substr(body_expanded, "<details class=\"ev-section\" open>"),
-    3,
+    count_substr(body_expanded, "<details class=\"ev-meta-more\" open>"),
+    1,
   )
-  assert_eq(count_substr(body_expanded, "<details class=\"ev-section\">"), 0)
-  assert_true(body_expanded.contains("ev-console-expanded"))
+  assert_eq(
+    count_substr(body_expanded, "<details class=\"ev-index-more\" open>"),
+    1,
+  )
+  // Every <details> tag must carry `open` when expand_all is true.
+  let mut d_pos = 0
+  while true {
+    let d_start = find_substr(body_expanded, "<details", d_pos)
+    if d_start < 0 {
+      break
+    }
+    let d_end = find_substr(body_expanded, ">", d_start)
+    assert_true(d_end > d_start)
+    let d_tag = slice_units(body_expanded, d_start, d_end + 1)
+    assert_true(d_tag.contains(" open>"))
+    d_pos = d_end + 1
+  }
 }
 
 ///|
@@ -1894,12 +1386,14 @@ test "render_html is strictly deterministic across repeated invocations" {
           @ir.Inline::Text(" "),
           @ir.Inline::AdrRef("000005"),
         ]),
+        @ir.Block::Compare(cmp),
         @ir.Block::Tree(tree),
       ],
     },
   ])
   let first = @render.render_html(doc, @ir.RenderOptions::default())
   let second = @render.render_html(doc, @ir.RenderOptions::default())
+  assert_no_forbidden_patterns(first)
   assert_true(first.length() > 500)
   assert_eq(first, second)
   assert_eq(
@@ -1940,39 +1434,51 @@ test "render_html handles tree size/depth fallbacks, unknown-cell-only salience,
     ],
     span: { line: 5, col: 1, },
   }
-  let deep_body = body_of(
-    @render.render_html(
-      minimal_doc(trees=[deep_tree]),
-      @ir.RenderOptions::default(),
+  let deep_html = @render.render_html(
+    minimal_doc(
+      sections=[
+        {
+          kind: @ir.SectionKind::Decision,
+          heading: "Decision",
+          blocks: [@ir.Block::Tree(deep_tree)],
+        },
+      ],
+      trees=[deep_tree],
+    ),
+    @ir.RenderOptions::default(),
+  )
+  assert_no_forbidden_patterns(deep_html)
+  let deep_body = body_of(deep_html)
+  assert_true(
+    deep_body.contains(
+      "<figure class=\"ev-figure ev-tree-figure ev-tree-large\">",
     ),
   )
   assert_true(deep_body.contains("<ul class=\"ev-tree-ortho\">"))
   assert_false(deep_body.contains("<svg class=\"ev-tree-svg\""))
 
   // Unknown-cell-only salience (no explicit narrative unknowns, 2 `?` cells)
-  let cell_unknown_body = body_of(
-    @render.render_html(
-      minimal_doc(audit={
-        weak_cells: [],
-        uncritical_verdicts: [],
-        unknown_cell_count: 2,
-        has_cons_tradeoffs: true,
-      }),
-      @ir.RenderOptions::default(),
-    ),
+  let cell_unknown_html = @render.render_html(
+    minimal_doc(audit={
+      weak_cells: [],
+      uncritical_verdicts: [],
+      unknown_cell_count: 2,
+      has_cons_tradeoffs: true,
+    }),
+    @ir.RenderOptions::default(),
   )
-  assert_true(cell_unknown_body.contains("ev-unknowns-active"))
+  assert_no_forbidden_patterns(cell_unknown_html)
+  let cell_unknown_body = body_of(cell_unknown_html)
   assert_true(
-    cell_unknown_body.contains("<span class=\"ev-count-badge\">2</span>"),
+    cell_unknown_body.contains("<div class=\"ev-open ev-open-unknowns\">"),
   )
   assert_true(
-    cell_unknown_body.contains(
-      "2 unknown rating cells (?) in decision matrices.",
-    ),
+    cell_unknown_body.contains("<span class=\"ev-open-count\">2</span>"),
   )
+  assert_true(cell_unknown_body.contains("2 cells rated ? in the comparison"))
 
   // Heading level clamping, empty inline heading fallback, code block without lang,
-  // pipe table, and Other section fallback in Lens 1 when Decision is absent.
+  // pipe table, and Other section rendered first when Decision is absent.
   let edge_doc = minimal_doc(sections=[
     {
       kind: @ir.SectionKind::Other("Appendix"),
@@ -1997,7 +1503,7 @@ test "render_html handles tree size/depth fallbacks, unknown-cell-only salience,
   let edge_body = body_of(edge_html)
   assert_true(
     edge_body.contains(
-      "<h3 class=\"ev-lens-section-heading\" id=\"ev-s1\">Appendix</h3>",
+      "<section class=\"ev-section ev-section-other\"><h2 class=\"ev-section-title\" id=\"ev-s1\">Appendix</h2>",
     ),
   )
   assert_true(
@@ -2017,17 +1523,19 @@ test "render_html handles tree size/depth fallbacks, unknown-cell-only salience,
 }
 
 ///|
-test "render_html renders AdrStatus::Custom with fixed ev-status-custom class and XSS escaping" {
-  assert_true(@render.builtin_stylesheet().contains(".ev-status-custom"))
-
+test "render_html renders AdrStatus::Custom with effect class and XSS escaping" {
   let draft_doc = minimal_doc(
     frontmatter=sample_frontmatter(status=@ir.AdrStatus::Custom("draft")),
   )
   let draft_html = @render.render_html(draft_doc, @ir.RenderOptions::default())
   assert_no_forbidden_patterns(draft_html)
+  let draft_body = body_of(draft_html)
   assert_true(
-    body_of(draft_html).contains(
-      "<span class=\"ev-badge-status ev-status-custom\">draft</span>",
+    draft_body.contains("<header class=\"ev-lineage ev-is-proposed\">"),
+  )
+  assert_true(
+    draft_body.contains(
+      "<p class=\"ev-state\"><strong class=\"ev-state-word\">draft</strong><span class=\"ev-state-note\">Not binding yet</span></p>",
     ),
   )
 
@@ -2038,24 +1546,15 @@ test "render_html renders AdrStatus::Custom with fixed ev-status-custom class an
   let xss_html = @render.render_html(xss_doc, @ir.RenderOptions::default())
   assert_no_forbidden_patterns(xss_html)
   let xss_body = body_of(xss_html)
+  assert_true(xss_body.contains("<header class=\"ev-lineage ev-is-other\">"))
   assert_true(
     xss_body.contains(
-      "<span class=\"ev-badge-status ev-status-custom\">&quot; onclick=&quot;alert(1)&quot;&gt;&lt;script&gt;evil()&lt;/script&gt;</span>",
+      "<p class=\"ev-state\"><strong class=\"ev-state-word\">&quot; onclick=&quot;alert(1)&quot;&gt;&lt;script&gt;evil()&lt;/script&gt;</strong></p>",
     ),
   )
+  assert_false(xss_body.contains("ev-state-note"))
   assert_false(xss_body.contains("<script>"))
   assert_false(xss_body.contains("onclick=\"alert(1)"))
-}
-
-///|
-fn zero_pad_6(n : Int32) -> String {
-  let s = n.to_string()
-  let buf = StringBuilder(capacity=6)
-  for i = s.length(); i < 6; i = i + 1 {
-    buf.write_char('0')
-  }
-  buf.write_string(s)
-  buf.to_string()
 }
 
 ///|
@@ -2074,35 +1573,51 @@ test "render_html deduplicates and lexicographically sorts 2000 reverse-sorted A
   let html = @render.render_html(doc, @ir.RenderOptions::default())
   assert_no_forbidden_patterns(html)
   let body = body_of(html)
-  assert_true(body.contains("Refs: <strong>2000</strong>"))
-  assert_true(body.contains("Supersedes (1)"))
-  assert_true(body.contains("Depends on (1)"))
-  assert_true(body.contains("Referenced in body (1998)"))
-
-  let ref_group = match
-    extract_between(body, "Referenced in body (1998)</h4>", "</div>") {
-    Some(g) => g
-    None => fail("missing body ref fallback group")
+  assert_true(
+    body.contains(
+      "<section class=\"ev-section ev-section-related\"><h2 class=\"ev-section-title\" id=\"ev-related\">Related ADRs</h2>",
+    ),
+  )
+  let ref_table = match
+    extract_between(body, "<table class=\"ev-ref-table\">", "</table>") {
+    Some(t) => t
+    None => fail("missing ev-ref-table")
   }
-  assert_false(ref_group.contains("[[000500]]"))
-  assert_false(ref_group.contains("[[001000]]"))
-  let mut cursor : Int32 = 0
+  let tbody = match extract_between(ref_table, "<tbody>", "</tbody>") {
+    Some(tb) => tb
+    None => fail("missing tbody in ev-ref-table")
+  }
+  assert_eq(count_substr(tbody, "<tr "), 2000)
+
+  // Priority ordering: Supersedes -> DependsOn -> Mentioned (Unicode scalar order within each)
+  let sup_row = "<tr id=\"ev-ref-000500\"><th scope=\"row\">000500</th><td>supersedes</td></tr>"
+  let dep_row = "<tr id=\"ev-ref-001000\"><th scope=\"row\">001000</th><td>depends-on</td></tr>"
+  let sup_pos = find_substr(tbody, sup_row, 0)
+  let dep_pos = find_substr(tbody, dep_row, 0)
+  assert_true(sup_pos == 0)
+  assert_true(dep_pos == sup_row.length())
+  assert_eq(count_substr(tbody, "id=\"ev-ref-000500\""), 1)
+  assert_eq(count_substr(tbody, "id=\"ev-ref-001000\""), 1)
+
+  let mut cursor : Int32 = dep_pos + dep_row.length()
   for i = 1; i <= 2000; i = i + 1 {
     if i == 500 || i == 1000 {
       continue
     }
-    let needle = "[[" + zero_pad_6(i) + "]]"
-    let found = find_substr(ref_group, needle, cursor)
-    assert_true(found >= cursor)
+    let id = zero_pad_6(i)
+    let needle = "<tr id=\"ev-ref-\{id}\"><th scope=\"row\">\{id}</th><td>mentioned</td></tr>"
+    let found = find_substr(tbody, needle, cursor)
+    assert_true(found == cursor)
     cursor = found + needle.length()
   }
+  assert_eq(cursor, tbody.length())
 }
 
 ///|
 test "render_html preserves exact equality inside shared dummy span buckets" {
   let dummy : @ir.Span = { line: 0, col: 0, }
-  let flow_inline : @ir.FlowBlock = {
-    title: "Inline Flow",
+  let flow_a : @ir.FlowBlock = {
+    title: "Flow Alpha",
     lanes: [],
     steps: [
       {
@@ -2117,8 +1632,8 @@ test "render_html preserves exact equality inside shared dummy span buckets" {
     edges: [],
     span: dummy,
   }
-  let flow_extra : @ir.FlowBlock = {
-    title: "Spotlight Flow",
+  let flow_b : @ir.FlowBlock = {
+    title: "Flow Beta",
     lanes: [],
     steps: [
       {
@@ -2133,18 +1648,18 @@ test "render_html preserves exact equality inside shared dummy span buckets" {
     edges: [],
     span: dummy,
   }
-  let tree_inline : @ir.TreeBlock = {
-    title: "Inline Tree",
+  let tree_a : @ir.TreeBlock = {
+    title: "Tree Alpha",
     children: [{ label: "Leaf A", note: None, children: [], }],
     span: dummy,
   }
-  let tree_extra : @ir.TreeBlock = {
-    title: "Spotlight Tree",
+  let tree_b : @ir.TreeBlock = {
+    title: "Tree Beta",
     children: [{ label: "Leaf B", note: None, children: [], }],
     span: dummy,
   }
-  let mb_inline : @ir.MetricsBlock = {
-    title: "Inline Metrics",
+  let mb_a : @ir.MetricsBlock = {
+    title: "Metrics Alpha",
     unit: None,
     breakdown: [],
     bars: [
@@ -2158,8 +1673,8 @@ test "render_html preserves exact equality inside shared dummy span buckets" {
     threshold: None,
     span: dummy,
   }
-  let mb_extra : @ir.MetricsBlock = {
-    title: "Spotlight Metrics",
+  let mb_b : @ir.MetricsBlock = {
+    title: "Metrics Beta",
     unit: None,
     breakdown: [],
     bars: [
@@ -2173,7 +1688,7 @@ test "render_html preserves exact equality inside shared dummy span buckets" {
     threshold: None,
     span: dummy,
   }
-  let cmp_hoisted : @ir.CompareBlock = {
+  let cmp_listed : @ir.CompareBlock = {
     options: [{ key: "a", label: "Opt A", }, { key: "b", label: "Opt B", }],
     criteria: [
       {
@@ -2188,7 +1703,7 @@ test "render_html preserves exact equality inside shared dummy span buckets" {
     verdict_index: 0,
     span: dummy,
   }
-  let cmp_unhoisted : @ir.CompareBlock = {
+  let cmp_unlisted : @ir.CompareBlock = {
     options: [{ key: "x", label: "Opt X", }, { key: "y", label: "Opt Y", }],
     criteria: [
       {
@@ -2204,60 +1719,53 @@ test "render_html preserves exact equality inside shared dummy span buckets" {
     span: dummy,
   }
   let doc = minimal_doc(
-    compares=[cmp_hoisted],
-    flows=[flow_inline, flow_extra],
-    trees=[tree_inline, tree_extra],
-    metrics=[mb_inline, mb_extra],
+    compares=[cmp_listed],
+    flows=[flow_a, flow_b],
+    trees=[tree_a, tree_b],
+    metrics=[mb_a, mb_b],
     sections=[
       {
         kind: @ir.SectionKind::Decision,
         heading: "Decision",
         blocks: [
-          @ir.Block::Flow(flow_inline),
-          @ir.Block::Tree(tree_inline),
-          @ir.Block::Compare(cmp_hoisted),
-          @ir.Block::Compare(cmp_unhoisted),
+          @ir.Block::Flow(flow_a),
+          @ir.Block::Flow(flow_b),
+          @ir.Block::Tree(tree_a),
+          @ir.Block::Tree(tree_b),
+          @ir.Block::Compare(cmp_listed),
+          @ir.Block::Compare(cmp_unlisted),
         ],
       },
       {
         kind: @ir.SectionKind::Evidence,
         heading: "Evidence",
-        blocks: [@ir.Block::Metrics(mb_inline)],
+        blocks: [@ir.Block::Metrics(mb_a), @ir.Block::Metrics(mb_b)],
       },
     ],
   )
   let html = @render.render_html(doc, @ir.RenderOptions::default())
   assert_no_forbidden_patterns(html)
   let body = body_of(html)
-  let spotlight_diagrams = match
-    extract_between(
-      body, "<div class=\"ev-spotlight-diagrams\"", "</div><article",
-    ) {
-    Some(s) => s
-    None => fail("missing Lens 1 spotlight diagrams container")
-  }
-  assert_true(spotlight_diagrams.contains("Spotlight Flow"))
-  assert_false(spotlight_diagrams.contains("Inline Flow"))
-  assert_true(spotlight_diagrams.contains("Spotlight Tree"))
-  assert_false(spotlight_diagrams.contains("Inline Tree"))
 
-  let spotlight_metrics = match
-    extract_between(
-      body, "<div class=\"ev-metrics-spotlight\">", "</div><article",
-    ) {
-    Some(s) => s
-    None => fail("missing Lens 4 spotlight metrics container")
-  }
-  assert_true(spotlight_metrics.contains("Spotlight Metrics"))
-  assert_false(spotlight_metrics.contains("Inline Metrics"))
+  // Every distinct figure sharing dummy span renders in place exactly once.
+  assert_eq(count_substr(body, "Flow Alpha"), 1)
+  assert_eq(count_substr(body, "Flow Beta"), 1)
+  assert_eq(count_substr(body, "Tree Alpha"), 1)
+  assert_eq(count_substr(body, "Tree Beta"), 1)
+  assert_eq(count_substr(body, "Metrics Alpha"), 1)
+  assert_eq(count_substr(body, "Metrics Beta"), 1)
 
-  let panel1 = match
-    extract_between(body, "id=\"ev-panel-1\"", "id=\"ev-panel-2\"") {
-    Some(s) => s
-    None => fail("missing panel 1")
-  }
-  assert_eq(count_substr(panel1, "class=\"ev-compare-ref\""), 1)
-  assert_true(panel1.contains("Opt X"))
+  // Only cmp_listed (matched by exact equality in doc.compares) gets id="ev-cmp-1";
+  // cmp_unlisted with the identical dummy span renders without an id.
+  assert_eq(count_substr(body, "<table class=\"ev-compare-table\">"), 2)
+  assert_eq(
+    count_substr(body, "<figure class=\"ev-compare-figure\" id=\"ev-cmp-1\">"),
+    1,
+  )
+  assert_eq(count_substr(body, "<figure class=\"ev-compare-figure\">"), 1)
+  assert_eq(count_substr(body, "id=\"ev-cmp-"), 1)
+  assert_true(body.contains("Opt A"))
+  assert_true(body.contains("Opt X"))
 }
 
 ///|
@@ -2315,82 +1823,9 @@ test "render_html rejects doubled trailing delimiters in bold-lead list split" {
   )
   assert_true(
     body.contains(
-      "<li class=\"ev-lead-row ev-lead-row-plain\" id=\"ev-s1-b2-i3\"><div class=\"ev-lead-val\"><strong>Foo。。</strong>Must remain plain row.</div></li>",
+      "<li class=\"ev-lead-row ev-lead-row-plain\" id=\"ev-s1-b2-i3\"><div class=\"ev-lead-val\"><p class=\"ev-paragraph\"><strong>Foo。。</strong>Must remain plain row.</p></div></li>",
     ),
   )
-}
-
-///|
-test "builtin_stylesheet enforces white-ground surfaces, light print mode, and flow edge label halos" {
-  let css = @render.builtin_stylesheet()
-  assert_false(contains_ci(css, "url("))
-  assert_false(contains_ci(css, "transition: all"))
-  assert_false(contains_ci(css, "prefers-color-scheme"))
-
-  // TL;DR cards and status strip stay crisp white with colored left structural rules.
-  for
-    sel in [
-      ".ev-unknowns-active {", ".ev-unknowns-clear {", ".ev-verdict-card {", ".ev-revisit-card {",
-      ".ev-status-strip {",
-    ] {
-    let rule = match extract_between(css, sel, "}") {
-      Some(r) => r
-      None => fail("missing rule: \{sel}")
-    }
-    assert_true(rule.contains("background-color: var(--ev-surface);"))
-  }
-
-  // Inline code is borderless mineral tint with deep forest text.
-  let inline_code_rule = match extract_between(css, ".ev-inline-code {", "}") {
-    Some(r) => r
-    None => fail("missing .ev-inline-code CSS rule")
-  }
-  assert_true(inline_code_rule.contains("color: var(--ev-forest-deep);"))
-  assert_false(inline_code_rule.contains("border: 1px solid"))
-
-  // Diagram scroll wrapper avoids double nested card borders.
-  let svg_scroll_rule = match extract_between(css, ".ev-svg-scroll {", "}") {
-    Some(r) => r
-    None => fail("missing .ev-svg-scroll CSS rule")
-  }
-  assert_true(svg_scroll_rule.contains("background-color: transparent;"))
-  assert_true(svg_scroll_rule.contains("border: 0;"))
-
-  // Quadrant borders align strictly with the 4-hue forest/mineral palette.
-  let gains_rule = match extract_between(css, ".ev-quad-gains {", "}") {
-    Some(r) => r
-    None => fail("missing .ev-quad-gains CSS rule")
-  }
-  assert_true(gains_rule.contains("var(--ev-accent)"))
-  let unknowns_rule = match extract_between(css, ".ev-quad-unknowns {", "}") {
-    Some(r) => r
-    None => fail("missing .ev-quad-unknowns CSS rule")
-  }
-  assert_true(unknowns_rule.contains("var(--ev-forest-deep)"))
-
-  // Print mode keeps crisp white paper and black ink without dark-mode token duplication.
-  let print_pos = find_substr(css, "@media print {", 0)
-  assert_true(print_pos > 0)
-  let print_block = slice_units(css, print_pos, css.length())
-  assert_true(print_block.contains("background-color: #ffffff;"))
-  assert_true(print_block.contains("color: #000000;"))
-
-  // Flow edge labels keep a stroke halo to clear vertical connector lines.
-  let edge_label_rule = match
-    extract_between(css, ".ev-flow-edge-label {", "}") {
-    Some(r) => r
-    None => fail("missing .ev-flow-edge-label CSS rule")
-  }
-  assert_true(edge_label_rule.contains("paint-order: stroke;"))
-  assert_true(edge_label_rule.contains("stroke: var(--ev-surface-alt);"))
-  assert_true(edge_label_rule.contains("stroke-width: 4px;"))
-  assert_true(edge_label_rule.contains("stroke-linejoin: round;"))
-
-  // CSP SHA-256 hash still matches rendered <style> contents exactly.
-  let html = @render.render_html(minimal_doc(), @ir.RenderOptions::default())
-  assert_no_forbidden_patterns(html)
-  let expected_hash = @crypto.sha256_utf8_base64(css)
-  assert_true(html.contains("style-src-elem 'sha256-\{expected_hash}'"))
 }
 
 ///|
@@ -2482,81 +1917,423 @@ test "render_html detects lang=ja from Japanese H1 and recursive Block::Heading"
 }
 
 ///|
-test "render_html suppresses redundant compare notice inside Lens 2 while preserving Lens 1 and Archive" {
-  let cmp_alt : @ir.CompareBlock = {
-    options: [{ key: "a", label: "Alpha", }, { key: "b", label: "Beta", }],
-    criteria: [
-      {
-        name: "Safety",
-        ratings: [
-          @ir.CompareRating::High("high"),
-          @ir.CompareRating::Low("low"),
-        ],
-      },
+test "render_html emits unique ids and resolves every renderer-generated fragment href" {
+  let cmp : @ir.CompareBlock = {
+    options: [
+      { key: "single", label: "Single static binary", },
+      { key: "plugin", label: "External plugin", },
     ],
-    verdict: "a",
-    verdict_index: 0,
-    span: { line: 10, col: 1, },
-  }
-  let cmp_dec : @ir.CompareBlock = {
-    options: [{ key: "c", label: "Gamma", }, { key: "d", label: "Delta", }],
     criteria: [
       {
         name: "Latency",
         ratings: [
           @ir.CompareRating::High("high"),
-          @ir.CompareRating::Mid("mid"),
+          @ir.CompareRating::Low("low"),
         ],
       },
+      {
+        name: "Bundle size",
+        ratings: [
+          @ir.CompareRating::Low("low"),
+          @ir.CompareRating::High("high"),
+        ],
+      },
+      {
+        name: "Print fidelity",
+        ratings: [@ir.CompareRating::Unknown, @ir.CompareRating::Mid("mid")],
+      },
     ],
-    verdict: "c",
+    verdict: "single",
     verdict_index: 0,
+    span: { line: 40, col: 1, },
+  }
+  let flow : @ir.FlowBlock = {
+    title: "Rollout Flow",
+    lanes: [{ id: "ci", label: "CI Pipeline", }],
+    steps: [
+      {
+        id: "s1",
+        label: "Build",
+        lane: Some("ci"),
+        note: Some("Deterministic"),
+        kind: @ir.FlowStepKind::Start,
+        zone: @ir.FlowZone::Reversible,
+      },
+      {
+        id: "s2",
+        label: "Verify",
+        lane: Some("ci"),
+        note: None,
+        kind: @ir.FlowStepKind::Gate,
+        zone: @ir.FlowZone::Gate,
+      },
+      {
+        id: "s3",
+        label: "Release",
+        lane: Some("ci"),
+        note: None,
+        kind: @ir.FlowStepKind::End,
+        zone: @ir.FlowZone::Irreversible,
+      },
+    ],
+    edges: [
+      { from: "s1", to: "s2", label: None, },
+      { from: "s2", to: "s3", label: Some("pass"), },
+    ],
+    span: { line: 20, col: 1, },
+  }
+  let tree : @ir.TreeBlock = {
+    title: "Package Layout",
+    children: [
+      {
+        label: "Compiler",
+        note: Some("Pure"),
+        children: [{ label: "Render", note: None, children: [], }],
+      },
+      { label: "Hosts", note: None, children: [], },
+    ],
     span: { line: 30, col: 1, },
   }
-  let doc = minimal_doc(compares=[cmp_alt, cmp_dec], sections=[
-    {
-      kind: @ir.SectionKind::Decision,
-      heading: "Decision",
-      blocks: [
-        @ir.Block::Paragraph([@ir.Inline::Text("Chosen design.")]),
-        @ir.Block::Compare(cmp_dec),
+  let mb : @ir.MetricsBlock = {
+    title: "Compile Budget",
+    unit: Some("ms"),
+    breakdown: [
+      {
+        label: "Parse",
+        value_milli: 4000L,
+        raw_value: "4",
+        tone: @ir.MetricTone::Ok,
+      },
+      {
+        label: "Render",
+        value_milli: 6000L,
+        raw_value: "6",
+        tone: @ir.MetricTone::Accent,
+      },
+    ],
+    bars: [
+      {
+        label: "Full build",
+        value: @ir.MetricBarValue::Range(
+          min_milli=8000L,
+          max_milli=12000L,
+          raw_min="8",
+          raw_max="12",
+        ),
+        note: Some("Cold run"),
+        tone: @ir.MetricTone::Ok,
+      },
+    ],
+    threshold: Some({
+      value_milli: 20000L,
+      raw_value: "20",
+      label: Some("Budget"),
+    }),
+    span: { line: 60, col: 1, },
+  }
+
+  let doc : @ir.DocumentIR = {
+    ..minimal_doc(
+      frontmatter=sample_frontmatter(
+        title="Full Contract Coverage",
+        status=@ir.AdrStatus::Accepted,
+        depends_on=["000002", "000003"],
+        supersedes=["000001"],
+      ),
+      sections=[
+        {
+          kind: @ir.SectionKind::Status,
+          heading: "Status",
+          blocks: [
+            @ir.Block::Paragraph([
+              @ir.Inline::Text("Accepted after architectural review."),
+            ]),
+          ],
+        },
+        {
+          kind: @ir.SectionKind::Context,
+          heading: "Context",
+          blocks: [
+            @ir.Block::Paragraph([
+              @ir.Inline::Text("Builds on "),
+              @ir.Inline::AdrRef("000002"),
+              @ir.Inline::Text(" with deterministic output."),
+            ]),
+            @ir.Block::Flow(flow),
+          ],
+        },
+        {
+          kind: @ir.SectionKind::Decision,
+          heading: "Decision",
+          blocks: [
+            @ir.Block::Paragraph([
+              @ir.Inline::Text("Render one linear document with an index."),
+            ]),
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("1. Document skeleton")],
+              raw_text="1. Document skeleton",
+            ),
+            @ir.Block::Paragraph([
+              @ir.Inline::Text("Single flow with stable anchors."),
+            ]),
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("2. Diagram primitives")],
+              raw_text="2. Diagram primitives",
+            ),
+            @ir.Block::Tree(tree),
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("Alternatives Considered")],
+              raw_text="Alternatives Considered",
+            ),
+            @ir.Block::Paragraph([
+              @ir.Inline::Text("Promoted alternatives subsection."),
+            ]),
+          ],
+        },
+        {
+          kind: @ir.SectionKind::Alternatives,
+          heading: "Alternatives",
+          blocks: [
+            @ir.Block::BulletList([
+              @ir.ListItem::simple([
+                @ir.Inline::Strong([
+                  @ir.Inline::Text("Single static binary (adopted)"),
+                ]),
+                @ir.Inline::Text(": Minimal deployment surface."),
+              ]),
+              @ir.ListItem::simple([
+                @ir.Inline::Strong([
+                  @ir.Inline::Text("External plugin (rejected)"),
+                ]),
+                @ir.Inline::Text(": Extra runtime boundary."),
+              ]),
+            ]),
+            @ir.Block::Compare(cmp),
+          ],
+        },
+        {
+          kind: @ir.SectionKind::Consequences,
+          heading: "Consequences",
+          blocks: [
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("Pros")],
+              raw_text="Pros",
+            ),
+            @ir.Block::BulletList([
+              @ir.ListItem::simple([@ir.Inline::Text("Simpler reading order.")]),
+            ]),
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("Cons / Tradeoffs")],
+              raw_text="Cons / Tradeoffs",
+            ),
+            @ir.Block::BulletList([
+              @ir.ListItem::simple([@ir.Inline::Text("Longer vertical scroll.")]),
+            ]),
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("Risks")],
+              raw_text="Risks",
+            ),
+            @ir.Block::BulletList([
+              @ir.ListItem::simple([
+                @ir.Inline::Text("Wide tables need horizontal scroll."),
+              ]),
+            ]),
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("Unknowns")],
+              raw_text="Unknowns",
+            ),
+            @ir.Block::BulletList([
+              @ir.ListItem::simple([@ir.Inline::Text("Unknown item one")]),
+              @ir.ListItem::simple([@ir.Inline::Text("Unknown item two")]),
+              @ir.ListItem::simple([@ir.Inline::Text("Unknown item three")]),
+              @ir.ListItem::simple([@ir.Inline::Text("Unknown item four")]),
+            ]),
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("Revisit Threshold")],
+              raw_text="Revisit Threshold",
+            ),
+            @ir.Block::Paragraph([
+              @ir.Inline::Text("Revisit when document size exceeds 100KB."),
+            ]),
+          ],
+        },
+        {
+          kind: @ir.SectionKind::Evidence,
+          heading: "Evidence",
+          blocks: [
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("Benchmarks")],
+              raw_text="Benchmarks",
+            ),
+            @ir.Block::Metrics(mb),
+            @ir.Block::Heading(
+              level=3,
+              text=[@ir.Inline::Text("Notes")],
+              raw_text="Notes",
+            ),
+            @ir.Block::CodeBlock(lang="text", code="sample output"),
+            @ir.Block::Table(
+              headers=[[@ir.Inline::Text("Check")], [@ir.Inline::Text("Pass")]],
+              rows=[
+                [[@ir.Inline::Text("Determinism")], [@ir.Inline::Text("Yes")]],
+              ],
+            ),
+          ],
+        },
+        {
+          kind: @ir.SectionKind::Other("Migration Notes"),
+          heading: "Migration Notes",
+          blocks: [
+            @ir.Block::Paragraph([
+              @ir.Inline::Text("Switch callers in one commit."),
+            ]),
+          ],
+        },
+        {
+          kind: @ir.SectionKind::Related,
+          heading: "Related ADRs",
+          blocks: [
+            @ir.Block::BulletList([
+              @ir.ListItem::simple([
+                @ir.Inline::AdrRef("000001"),
+                @ir.Inline::Text(": Superseded design."),
+              ]),
+              @ir.ListItem::simple([
+                @ir.Inline::AdrRef("000002"),
+                @ir.Inline::Text(": Core dependency."),
+              ]),
+              @ir.ListItem::simple([
+                @ir.Inline::AdrRef("000004"),
+                @ir.Inline::Text(": Mentioned reference."),
+              ]),
+            ]),
+          ],
+        },
       ],
-    },
-    {
-      kind: @ir.SectionKind::Alternatives,
-      heading: "Alternatives",
-      blocks: [
-        @ir.Block::Paragraph([@ir.Inline::Text("Comparison notes.")]),
-        @ir.Block::Compare(cmp_alt),
+      compares=[cmp],
+      trees=[tree],
+      flows=[flow],
+      metrics=[mb],
+      unknown_items=[
+        "Unknown item one", "Unknown item two", "Unknown item three", "Unknown item four",
       ],
-    },
-  ])
-  let html = @render.render_html(doc, { expand_all: true, })
+      revisit_thresholds=[
+        @ir.Block::Paragraph([
+          @ir.Inline::Text("Revisit when document size exceeds 100KB."),
+        ]),
+      ],
+      pros=[
+        @ir.Block::BulletList([
+          @ir.ListItem::simple([@ir.Inline::Text("Simpler reading order.")]),
+        ]),
+      ],
+      cons_tradeoffs=[
+        @ir.Block::BulletList([
+          @ir.ListItem::simple([@ir.Inline::Text("Longer vertical scroll.")]),
+        ]),
+      ],
+      risks=[
+        @ir.Block::BulletList([
+          @ir.ListItem::simple([
+            @ir.Inline::Text("Wide tables need horizontal scroll."),
+          ]),
+        ]),
+      ],
+      adr_refs=["000001", "000002", "000003", "000004"],
+      audit={
+        weak_cells: [
+          {
+            compare_index: 0,
+            criterion_index: 1,
+            criterion_name: "Bundle size",
+            verdict_rating: @ir.CompareRating::Low("low"),
+            reason: "low_rating",
+          },
+          {
+            compare_index: 0,
+            criterion_index: 2,
+            criterion_name: "Print fidelity",
+            verdict_rating: @ir.CompareRating::Unknown,
+            reason: "unknown_rating",
+          },
+        ],
+        uncritical_verdicts: [],
+        unknown_cell_count: 1,
+        has_cons_tradeoffs: true,
+      },
+    ),
+    doc_title_h1: Some("ADR-000013: Full Contract Coverage"),
+  }
+
+  let html = @render.render_html(doc, @ir.RenderOptions::default())
   assert_no_forbidden_patterns(html)
-  let body = body_of(html)
-  let notice = "Decision comparison matrix is displayed in the Alternatives lens."
 
-  let panel1 = match
-    extract_between(body, "id=\"ev-panel-1\"", "id=\"ev-panel-2\"") {
-    Some(s) => s
-    None => fail("missing panel 1")
+  // Collect every id="..." (checking uniqueness) and every href="#..." outside <style>.
+  let id_set : Map[String, Bool] = Map([])
+  let fragment_targets : Array[String] = []
+  let len = html.length()
+  let mut i : Int32 = 0
+  while i < len {
+    if html.code_unit_at(i).to_int() == 0x3c {
+      let tag_end = find_substr(html, ">", i + 1)
+      assert_true(tag_end > i)
+      let tag = slice_units(html, i, tag_end + 1)
+      if tag == "<style>" {
+        let style_end = find_substr(html, "</style>", tag_end + 1)
+        assert_true(style_end > tag_end)
+        i = style_end + 8
+        continue
+      }
+      if !tag.has_prefix("</") && tag != "<!DOCTYPE html>" {
+        let mut pos : Int32 = 0
+        while true {
+          let id_attr = find_substr(tag, " id=\"", pos)
+          if id_attr < 0 {
+            break
+          }
+          let val_start = id_attr + 5
+          let val_end = find_substr(tag, "\"", val_start)
+          assert_true(val_end > val_start)
+          let id_val = slice_units(tag, val_start, val_end)
+          if id_set.contains(id_val) {
+            fail("duplicate id attribute: " + id_val)
+          }
+          id_set[id_val] = true
+          pos = val_end + 1
+        }
+        let mut h_pos : Int32 = 0
+        while true {
+          let href_attr = find_substr(tag, " href=\"#", h_pos)
+          if href_attr < 0 {
+            break
+          }
+          let val_start = href_attr + 8
+          let val_end = find_substr(tag, "\"", val_start)
+          assert_true(val_end > val_start)
+          fragment_targets.push(slice_units(tag, val_start, val_end))
+          h_pos = val_end + 1
+        }
+      }
+      i = tag_end + 1
+    } else {
+      i += 1
+    }
   }
-  assert_eq(count_substr(panel1, notice), 1)
 
-  let panel2 = match
-    extract_between(body, "id=\"ev-panel-2\"", "id=\"ev-panel-5\"") {
-    Some(s) => s
-    None => fail("missing panel 2")
+  // Must actually exercise internal links across header, index, clauses, refs, and open items.
+  assert_true(fragment_targets.length() >= 10)
+  for target in fragment_targets {
+    if !id_set.contains(target) {
+      fail("dangling fragment href=\"#" + target + "\"")
+    }
   }
-  assert_eq(count_substr(panel2, "<table class=\"ev-compare-table\">"), 2)
-  assert_true(panel2.contains("Comparison notes."))
-  assert_eq(count_substr(panel2, notice), 0)
-  assert_false(panel2.contains("ev-compare-ref"))
-
-  let archive = match
-    extract_between(body, "<section class=\"ev-sections\"", "</section>") {
-    Some(s) => s
-    None => fail("missing source archive")
-  }
-  assert_eq(count_substr(archive, notice), 2)
 }
