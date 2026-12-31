@@ -686,6 +686,21 @@ pub fn split_lead(item : @ir.ListItem) -> LeadSplit? {
 }
 
 ///|
+fn is_verdict_reason_delim(ch : Char) -> Bool {
+  ch == '。' || ch == '．' || ch == '.' || ch == '：' || ch == ':'
+}
+
+///|
+fn classify_verdict_word(word : String) -> Verdict {
+  match word {
+    "棄却" | "不採用" | "却下" | "rejected" | "Rejected" =>
+      Verdict::Rejected
+    "採用" | "adopted" | "Adopted" | "chosen" | "Chosen" => Verdict::Adopted
+    _ => Verdict::Unmarked
+  }
+}
+
+///|
 fn classify_verdict_inner(inner : String) -> Verdict {
   let chars = to_chars(inner)
   let len = chars.length()
@@ -698,17 +713,13 @@ fn classify_verdict_inner(inner : String) -> Verdict {
     i += 1
   }
   let last_tok = trim_ws(chars_slice_to_string(chars, last_sep + 1, len))
-  match last_tok {
-    "棄却" | "不採用" | "却下" | "rejected" | "Rejected" =>
-      Verdict::Rejected
-    "採用" | "adopted" | "Adopted" | "chosen" | "Chosen" => Verdict::Adopted
-    _ => Verdict::Unmarked
-  }
+  classify_verdict_word(last_tok)
 }
 
 ///|
-/// Extracts an explicit adoption or rejection marker from the end of `lead` or
-/// the start of `rest` (form e), stripping the marker when recognized.
+/// Extracts an explicit adoption or rejection marker from the end of `lead`,
+/// the start of `rest` (form e), or a verdict-word reason prefix on `rest`
+/// (leaving `rest` unchanged in the reason-prefix form).
 pub fn verdict_of(
   lead : Array[@ir.Inline],
   rest : Array[@ir.Inline],
@@ -773,6 +784,23 @@ pub fn verdict_of(
         }
       }
       _ => ()
+    }
+  }
+
+  // Check reason-prefix form at the start of `rest` (keeping `rest` verbatim).
+  let mut delim_pos = rest_start
+  while delim_pos < rest_len &&
+        !is_verdict_reason_delim(rest_chars[delim_pos]) &&
+        !is_ws(rest_chars[delim_pos]) {
+    delim_pos += 1
+  }
+  if delim_pos > rest_start &&
+    delim_pos < rest_len &&
+    is_verdict_reason_delim(rest_chars[delim_pos]) {
+    let prefix = chars_slice_to_string(rest_chars, rest_start, delim_pos)
+    let verdict = classify_verdict_word(prefix)
+    if verdict != Verdict::Unmarked {
+      return (verdict, lead, rest)
     }
   }
 

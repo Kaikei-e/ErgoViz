@@ -163,6 +163,53 @@ test "estimate_text_units handles utf16 surrogate pairs and combining marks" {
 }
 
 ///|
+test "title_step maps text units at 32/33, 72/73, and 100/101 boundaries" {
+  assert_eq(@layout.title_step(""), 1)
+  // ASCII: 1 unit per character
+  let ascii32 = "12345678901234567890123456789012"
+  let ascii33 = ascii32 + "3"
+  let ascii72 = ascii32 + ascii32 + "12345678"
+  let ascii73 = ascii72 + "9"
+  let ascii100 = ascii72 + "1234567890123456789012345678"
+  let ascii101 = ascii100 + "9"
+  assert_eq(@layout.title_step(ascii32), 1)
+  assert_eq(@layout.title_step(ascii33), 2)
+  assert_eq(@layout.title_step(ascii72), 2)
+  assert_eq(@layout.title_step(ascii73), 3)
+  assert_eq(@layout.title_step(ascii100), 3)
+  assert_eq(@layout.title_step(ascii101), 4)
+  // Japanese text: 2 units per character
+  let jp16 = "あいうえおかきくけこさしすせそた"
+  let jp17 = jp16 + "ち"
+  let jp36 = jp16 + jp16 + "あいウエ"
+  let jp37 = jp36 + "オ"
+  let jp50 = jp36 + "かきくけこさしすせそたちつて"
+  let jp51 = jp50 + "と"
+  assert_eq(@layout.estimate_text_units(jp16), 32)
+  assert_eq(@layout.estimate_text_units(jp17), 34)
+  assert_eq(@layout.estimate_text_units(jp36), 72)
+  assert_eq(@layout.estimate_text_units(jp37), 74)
+  assert_eq(@layout.estimate_text_units(jp50), 100)
+  assert_eq(@layout.estimate_text_units(jp51), 102)
+  assert_eq(@layout.title_step(jp16), 1)
+  assert_eq(@layout.title_step(jp17), 2)
+  assert_eq(@layout.title_step(jp36), 2)
+  assert_eq(@layout.title_step(jp37), 3)
+  assert_eq(@layout.title_step(jp50), 3)
+  assert_eq(@layout.title_step(jp51), 4)
+  // Mixed Japanese + ASCII hitting exact odd boundaries (33, 73, 101)
+  let jp15 = "あいうえおかきくけこさしすせそ"
+  assert_eq(@layout.title_step(jp15 + "ab"), 1)
+  assert_eq(@layout.title_step(jp15 + "abc"), 2)
+  let jp35 = jp16 + jp16 + "あいう"
+  assert_eq(@layout.title_step(jp35 + "ab"), 2)
+  assert_eq(@layout.title_step(jp35 + "abc"), 3)
+  let jp49 = jp36 + "かきくけこさしすせそたちつ"
+  assert_eq(@layout.title_step(jp49 + "ab"), 3)
+  assert_eq(@layout.title_step(jp49 + "abc"), 4)
+}
+
+///|
 test "default_compact_limits and tree metrics" {
   let lim = @layout.default_compact_limits()
   assert_eq(lim.max_nodes, 15)

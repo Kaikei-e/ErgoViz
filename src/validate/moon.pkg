@@ -3,6 +3,7 @@ import {
   "kaikei-e/ergoviz/ir",
   "kaikei-e/ergoviz/yaml",
   "kaikei-e/ergoviz/markdown",
+  "kaikei-e/ergoviz/outline",
 }
 
 import {

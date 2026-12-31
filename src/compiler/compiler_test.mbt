@@ -265,7 +265,11 @@ test "two-layer parse_and_validate + render_html matches compile output" {
   assert_true(
     contains_str(via_compile, "Adopt deterministic compiler pipeline"),
   )
-  assert_true(contains_str(via_compile, "[[000001]]"))
+  assert_true(
+    contains_str(
+      via_compile, "<a class=\"ev-adr-ref\" href=\"#ev-ref-000001\">000001</a>",
+    ),
+  )
 }
 
 ///|
@@ -497,15 +501,37 @@ test "Plane 2 fail-open accepts unknown ratings and both English and Japanese Un
     Err(diags) => fail("expected Ok, got " + @ir.diagnostics_to_json(diags))
   }
   let en_body = extract_body(en_html)
-  assert_true(contains_str(en_body, "ev-unknowns-active"))
+  let en_header = match
+    extract_between(en_body, "<header class=\"ev-lineage", "</header>") {
+    Some(h) => h
+    None => fail("missing ev-lineage header")
+  }
+  let en_unknowns_panel = match
+    extract_between(en_header, "ev-open-unknowns", "</div>") {
+    Some(u) => u
+    None => fail("missing ev-open-unknowns in header")
+  }
   // 2 unknown items + 1 `?` cell = 3
-  assert_true(contains_str(en_body, "<span class=\"ev-count-badge\">3</span>"))
   assert_true(
-    contains_str(en_body, "1 unknown rating cell (?) in decision matrices."),
+    contains_str(en_unknowns_panel, "<span class=\"ev-open-count\">3</span>"),
   )
+  assert_true(
+    contains_str(en_unknowns_panel, "1 cell rated ? in the comparison"),
+  )
+  assert_true(contains_str(en_unknowns_panel, "href=\"#ev-cmp-1\""))
   assert_true(contains_str(en_body, "ev-rating-unknown"))
   assert_true(contains_str(en_body, "ev-pip-unknown"))
-  assert_true(contains_str(en_body, "ev-revisit-card"))
+  let en_revisit_panel = match
+    extract_between(en_header, "ev-open-revisit", "</div>") {
+    Some(r) => r
+    None => fail("missing ev-open-revisit in header")
+  }
+  assert_true(
+    contains_str(en_revisit_panel, "Revisit if memory exceeds 64 MiB."),
+  )
+  assert_true(contains_str(en_body, "class=\"ev-ledger\""))
+  assert_true(contains_str(en_body, "ev-entry-unknown"))
+  assert_true(contains_str(en_body, "ev-entry-revisit"))
   assert_true(contains_str(en_body, "Revisit if memory exceeds 64 MiB."))
 
   let jp_src =
@@ -539,13 +565,37 @@ test "Plane 2 fail-open accepts unknown ratings and both English and Japanese Un
     Err(diags) => fail("expected Ok, got " + @ir.diagnostics_to_json(diags))
   }
   let jp_body = extract_body(jp_html)
-  assert_true(contains_str(jp_body, "ev-unknowns-active"))
+  let jp_header = match
+    extract_between(jp_body, "<header class=\"ev-lineage", "</header>") {
+    Some(h) => h
+    None => fail("missing ev-lineage header")
+  }
+  let jp_unknowns_panel = match
+    extract_between(jp_header, "ev-open-unknowns", "</div>") {
+    Some(u) => u
+    None => fail("missing ev-open-unknowns in header")
+  }
   // 1 unknown item + 2 `?` cells = 3
-  assert_true(contains_str(jp_body, "<span class=\"ev-count-badge\">3</span>"))
   assert_true(
-    contains_str(jp_body, "2 unknown rating cells (?) in decision matrices."),
+    contains_str(jp_unknowns_panel, "<span class=\"ev-open-count\">3</span>"),
   )
-  assert_true(contains_str(jp_body, "ev-revisit-card"))
+  assert_true(
+    contains_str(jp_unknowns_panel, "2 cells rated ? in the comparison"),
+  )
+  assert_true(contains_str(jp_unknowns_panel, "href=\"#ev-cmp-1\""))
+  let jp_revisit_panel = match
+    extract_between(jp_header, "ev-open-revisit", "</div>") {
+    Some(r) => r
+    None => fail("missing ev-open-revisit in header")
+  }
+  assert_true(
+    contains_str(
+      jp_revisit_panel, "ピークメモリが 64 MiB を超えた場合。",
+    ),
+  )
+  assert_true(contains_str(jp_body, "class=\"ev-ledger\""))
+  assert_true(contains_str(jp_body, "ev-entry-unknown"))
+  assert_true(contains_str(jp_body, "ev-entry-revisit"))
   assert_true(
     contains_str(jp_body, "ピークメモリが 64 MiB を超えた場合。"),
   )
@@ -710,10 +760,12 @@ test "all three ev-tree forms render cleanly (flat list, compact SVG, large HTML
   }
   let body = extract_body(html)
   // 1. Flat list
-  assert_true(contains_str(body, "ev-tree-flat"))
+  assert_true(contains_str(body, "ev-figure ev-tree-figure ev-tree-flat"))
+  assert_true(contains_str(body, "ev-figure-caption"))
   assert_true(contains_str(body, "ev-flat-list"))
-  // 2. Compact inline SVG with SVG-AAM semantics
-  assert_true(contains_str(body, "ev-tree-compact"))
+  // 2. Compact inline SVG with SVG-AAM semantics, rendered once
+  assert_true(contains_str(body, "ev-figure ev-tree-figure ev-tree-compact"))
+  assert_true(contains_str(body, "ev-svg-scroll"))
   assert_true(contains_str(body, "<svg class=\"ev-tree-svg\" role=\"img\""))
   assert_true(
     contains_str(body, "aria-labelledby=\"ev-tree-title-1 ev-tree-desc-1\""),
@@ -722,20 +774,11 @@ test "all three ev-tree forms render cleanly (flat list, compact SVG, large HTML
     contains_str(body, "<title id=\"ev-tree-title-1\">Pipeline</title>"),
   )
   assert_true(contains_str(body, "<desc id=\"ev-tree-desc-1\">"))
-  assert_true(
-    contains_str(body, "aria-labelledby=\"ev-tree-title-2 ev-tree-desc-2\""),
-  )
-  assert_true(
-    contains_str(body, "<title id=\"ev-tree-title-2\">Pipeline</title>"),
-  )
-  assert_true(contains_str(body, "<desc id=\"ev-tree-desc-2\">"))
-  // One compact SVG tree renders once in Lens 1 and once in Lens 5 Archive (large Japanese tree uses HTML+CSS ortho).
-  assert_eq(count_substr(body, "<svg class=\"ev-tree-svg\""), 2)
+  assert_eq(count_substr(body, "<svg class=\"ev-tree-svg\""), 1)
   assert_eq(count_substr(body, "id=\"ev-tree-title-1\""), 1)
-  assert_eq(count_substr(body, "id=\"ev-tree-title-2\""), 1)
   assert_eq(find_duplicate_html_id(html), None)
   // 3. Large Japanese HTML+CSS orthogonal tree
-  assert_true(contains_str(body, "ev-tree-large"))
+  assert_true(contains_str(body, "ev-figure ev-tree-figure ev-tree-large"))
   assert_true(contains_str(body, "ev-tree-ortho"))
 }
 
@@ -781,8 +824,8 @@ test "XSS, RAWTEXT breakout, and unsafe URL schemes are structurally neutralized
   )
   assert_true(contains_str(html, "&lt;img src=x onerror=alert(1)&gt;"))
   let body = extract_body(html)
-  // 5 blocked links render in Lens 4 (Evidence & Context) and 5 in Lens 5 Archive.
-  assert_eq(count_substr(body, "<span class=\"ev-blocked-link\">"), 10)
+  // 5 blocked links render once in the single continuous document.
+  assert_eq(count_substr(body, "<span class=\"ev-blocked-link\">"), 5)
   assert_eq(find_duplicate_html_id(html), None)
   assert_true(
     contains_str(
@@ -798,7 +841,25 @@ test "XSS, RAWTEXT breakout, and unsafe URL schemes are structurally neutralized
 
 ///|
 test "expand_all option controls open attribute on all details elements" {
-  let src = base_valid_adr()
+  let src =
+    #|---
+    #|title: Expand all details elements
+    #|date: 2026-06-15
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|depends-on: ["000001", "000002", "000003", "000004", "000005", "000006", "000007"]
+    #|---
+    #|## Status
+    #|Proposed.
+    #|## Context
+    #|Details check.
+    #|## Decision
+    #|### 1. First clause
+    #|Clause one.
+    #|### 2. Second clause
+    #|Clause two.
+    #|## Consequences
+    #|No runtime JS.
   let collapsed = match @compiler.compile(src, @ir.RenderOptions::default()) {
     Ok(h) => h
     Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
@@ -807,10 +868,13 @@ test "expand_all option controls open attribute on all details elements" {
     Ok(h) => h
     Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
   }
-  assert_eq(count_substr(collapsed, "<details class=\"ev-section\">"), 4)
-  assert_eq(count_substr(collapsed, "<details class=\"ev-section\" open>"), 0)
-  assert_eq(count_substr(expanded, "<details class=\"ev-section\" open>"), 4)
-  assert_eq(count_substr(expanded, "<details class=\"ev-section\">"), 0)
+  assert_eq(count_substr(collapsed, "<details class=\"ev-meta-more\">"), 1)
+  assert_eq(count_substr(collapsed, "<details class=\"ev-index-more\">"), 1)
+  assert_eq(count_substr(collapsed, " open>"), 0)
+  assert_eq(count_substr(expanded, "<details class=\"ev-meta-more\" open>"), 1)
+  assert_eq(count_substr(expanded, "<details class=\"ev-index-more\" open>"), 1)
+  assert_eq(count_substr(expanded, "<details class=\"ev-meta-more\">"), 0)
+  assert_eq(count_substr(expanded, "<details class=\"ev-index-more\">"), 0)
   assert_false(contains_ci(collapsed, "<details name="))
   assert_false(contains_ci(expanded, "<details name="))
 }
@@ -913,18 +977,15 @@ test "nested lists, placeholder Unknowns, table Unknowns badge, and hardened mai
   let body = extract_body(html)
   assert_true(
     contains_str(
-      body, "<ol class=\"ev-list ev-list-ordered\"><li><strong>Heading</strong>:<ul class=\"ev-list\"><li>Sub A</li><li>Sub B</li></ul></li><li><strong>Second item</strong></li></ol>",
+      body, "<ol class=\"ev-list ev-list-ordered ev-lead-list\"><li class=\"ev-lead-row\" id=\"ev-s3-b1-i1\"><div class=\"ev-lead-key\"><strong>Heading</strong></div><div class=\"ev-lead-val\"><ul class=\"ev-list\"><li>Sub A</li><li>Sub B</li></ul></div></li><li class=\"ev-lead-row ev-lead-row-plain\" id=\"ev-s3-b1-i2\"><div class=\"ev-lead-val\"><p class=\"ev-paragraph\"><strong>Second item</strong></p></div></li></ol>",
     ),
   )
-  assert_false(contains_str(body, "ev-unknowns-clear"))
-  assert_false(contains_str(body, "ev-unknowns-active"))
-  assert_false(contains_str(body, "ev-unknowns-card"))
-  assert_false(contains_str(body, "ev-kpi-alert"))
   assert_true(
     contains_str(
-      body, "<label class=\"ev-kpi ev-kpi-unknowns\" for=\"ev-lens-3\"><span class=\"ev-kpi-value\">0</span><span class=\"ev-kpi-label\">Unknowns</span></label>",
+      body, "<div class=\"ev-open ev-open-unknowns ev-open-none\"><p class=\"ev-open-title\"><span>No unknowns recorded</span></p></div>",
     ),
   )
+  assert_false(contains_str(body, "ev-open-count"))
   assert_true(contains_str(body, "<span class=\"ev-blocked-link\">crlf</span>"))
   assert_true(
     contains_str(body, "<span class=\"ev-blocked-link\">space</span>"),
@@ -955,10 +1016,21 @@ test "nested lists, placeholder Unknowns, table Unknowns badge, and hardened mai
     Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
   }
   let table_body = extract_body(table_html)
-  assert_true(contains_str(table_body, "ev-unknowns-active"))
+  let table_header = match
+    extract_between(table_body, "<header class=\"ev-lineage", "</header>") {
+    Some(h) => h
+    None => fail("missing ev-lineage header")
+  }
+  let table_unk_panel = match
+    extract_between(table_header, "ev-open-unknowns", "</div>") {
+    Some(u) => u
+    None => fail("missing ev-open-unknowns in header")
+  }
   assert_true(
-    contains_str(table_body, "<span class=\"ev-count-badge\">2</span>"),
+    contains_str(table_unk_panel, "<span class=\"ev-open-count\">2</span>"),
   )
+  assert_true(contains_str(table_body, "class=\"ev-ledger\""))
+  assert_true(contains_str(table_body, "ev-entry-unknown"))
 }
 
 ///|
@@ -1085,7 +1157,9 @@ test "compile_with_config compiles 4-digit Japanese ADR and safely escapes custo
     Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
   }
   let body = extract_body(html)
-  assert_true(contains_str(body, "ev-badge-status ev-status-custom"))
+  assert_true(contains_str(body, "ev-lineage ev-is-other"))
+  assert_true(contains_str(body, "class=\"ev-state-word\""))
+  assert_false(contains_str(body, "ev-state-note"))
   assert_true(
     contains_str(
       body, "&quot; onclick=&quot;alert(1)&quot;&gt;&lt;script&gt;evil()&lt;/script&gt;",
@@ -1093,9 +1167,30 @@ test "compile_with_config compiles 4-digit Japanese ADR and safely escapes custo
   )
   assert_false(contains_ci(html, "<script"))
   assert_false(contains_ci(body, "onclick=\"alert(1)"))
-  assert_true(contains_str(body, "[[0049]]"))
-  assert_true(contains_str(body, "ev-unknowns-active"))
-  assert_true(contains_str(body, "ev-revisit-card"))
+  assert_true(
+    contains_str(body, "<a class=\"ev-adr-ref\" href=\"#ev-ref-0049\">0049</a>"),
+  )
+  let header = match
+    extract_between(body, "<header class=\"ev-lineage", "</header>") {
+    Some(h) => h
+    None => fail("missing ev-lineage header")
+  }
+  let unk_panel = match extract_between(header, "ev-open-unknowns", "</div>") {
+    Some(u) => u
+    None => fail("missing ev-open-unknowns in header")
+  }
+  assert_true(contains_str(unk_panel, "<span class=\"ev-open-count\">1</span>"))
+  assert_true(
+    contains_str(unk_panel, "長文日本語の折り返し確認。"),
+  )
+  let rev_panel = match extract_between(header, "ev-open-revisit", "</div>") {
+    Some(r) => r
+    None => fail("missing ev-open-revisit in header")
+  }
+  assert_true(contains_str(rev_panel, "遅延が 100ms を超えた場合。"))
+  assert_true(contains_str(body, "class=\"ev-ledger\""))
+  assert_true(contains_str(body, "ev-entry-unknown"))
+  assert_true(contains_str(body, "ev-entry-revisit"))
   assert_true(contains_str(body, "遅延が 100ms を超えた場合。"))
 
   // Invalid config fails closed without producing HTML.
@@ -1207,46 +1302,59 @@ test "compile renders ev-flow swimlanes and ev-metrics with clamped threshold an
   assert_true(contains_str(collapsed, "<html lang=\"en\">"))
   assert_eq(find_duplicate_html_id(collapsed), None)
   let body = extract_body(collapsed)
-  assert_false(contains_str(body, "ev-console-expanded"))
-  // Header telemetry includes Flows and Metrics counters.
-  assert_true(contains_str(body, "Flows: <strong>1</strong>"))
-  assert_true(contains_str(body, "Metrics: <strong>1</strong>"))
-  // Lens 2 (Alternatives) omitted when neither ev-compare nor Alternatives H2 exists.
-  assert_false(contains_str(body, "id=\"ev-lens-2\""))
-  assert_true(contains_str(body, "id=\"ev-lens-1\""))
-  assert_true(contains_str(body, "id=\"ev-lens-3\""))
-  assert_true(contains_str(body, "id=\"ev-lens-4\""))
-  assert_true(contains_str(body, "id=\"ev-lens-5\""))
-  // ev-flow renders once in Lens 1 and once in Lens 5 Archive with distinct IDs.
-  assert_eq(count_substr(body, "<svg class=\"ev-flow-svg\""), 2)
-  assert_true(contains_str(body, "ev-flow-lanes"))
-  assert_true(contains_str(body, "ev-flow-zones"))
-  assert_true(contains_str(body, "ev-flow-zone-reversible"))
-  assert_true(contains_str(body, "ev-flow-zone-gate"))
-  assert_true(contains_str(body, "ev-flow-zone-irreversible"))
-  assert_true(contains_str(body, "ev-flow-box-gate"))
-  // ev-metrics renders once in Lens 4 and once in Lens 5 Archive.
-  assert_eq(
-    count_substr(body, "<svg class=\"ev-metrics-svg ev-metrics-breakdown-svg\""),
-    2,
+  // ev-flow renders once as an HTML ordered track list (no SVG, no lanes SVG).
+  assert_eq(count_substr(body, "ev-flow-figure"), 1)
+  assert_eq(count_substr(body, "ev-flow-svg"), 0)
+  assert_true(contains_str(body, "ev-track ev-track-row ev-track-4"))
+  assert_true(contains_str(body, "ev-stage-reversible"))
+  assert_true(contains_str(body, "ev-stage-gate"))
+  assert_true(contains_str(body, "ev-stage-irreversible"))
+  assert_true(contains_str(body, "ev-stage-kind-start"))
+  assert_true(contains_str(body, "ev-stage-kind-step"))
+  assert_true(contains_str(body, "ev-stage-kind-gate"))
+  assert_true(contains_str(body, "ev-stage-kind-end"))
+  assert_true(contains_str(body, "<p class=\"ev-stage-zone\">Reversible</p>"))
+  assert_true(contains_str(body, "<p class=\"ev-stage-zone\">Gate</p>"))
+  assert_true(contains_str(body, "<p class=\"ev-stage-zone\">Irreversible</p>"))
+  assert_true(contains_str(body, "<p class=\"ev-stage-note\">Byte SHA-256</p>"))
+  assert_true(contains_str(body, "<p class=\"ev-stage-lane\">CLI Host</p>"))
+  assert_true(contains_str(body, "<p class=\"ev-stage-lane\">WASM Core</p>"))
+  assert_true(
+    contains_str(
+      body, "<p class=\"ev-stage-next\">Next: Dual-Host Check (verify)</p>",
+    ),
   )
-  assert_eq(
-    count_substr(body, "<svg class=\"ev-metrics-svg ev-metrics-bars-svg\""),
-    2,
+  assert_true(
+    contains_str(
+      body, "<p class=\"ev-stage-next\">Next: Drop Legacy (approved)</p>",
+    ),
   )
-  assert_true(contains_str(body, "ev-metric-bar-range"))
-  assert_true(contains_str(body, "ev-metric-threshold-clamped"))
-  assert_true(contains_str(body, "ev-metric-break"))
-  assert_true(contains_str(body, "limit -&gt;"))
-  // Auto-generated dependency graph SVG renders once in Lens 5.
-  assert_eq(count_substr(body, "<svg class=\"ev-dep-svg\""), 1)
+  // ev-metrics renders once as HTML tables + band/bar SVGs with beyond-scale threshold note.
+  assert_eq(count_substr(body, "ev-metrics-figure"), 1)
+  assert_true(contains_str(body, "<span class=\"ev-figure-unit\">(ms)</span>"))
+  assert_eq(count_substr(body, "<svg class=\"ev-metric-stack\""), 1)
+  assert_true(contains_str(body, "<table class=\"ev-metric-table\">"))
+  assert_true(
+    contains_str(body, "<table class=\"ev-metric-table ev-metric-bars\">"),
+  )
+  assert_eq(count_substr(body, "<svg class=\"ev-metric-bar\""), 2)
+  assert_true(contains_str(body, "240\u{2013}456 ms"))
+  assert_true(
+    contains_str(body, "<span class=\"ev-metric-note\">Warm cache</span>"),
+  )
+  assert_true(
+    contains_str(
+      body, "<p class=\"ev-metric-limit\">Limit: Hard SLA, 10000 ms (beyond this scale)</p>",
+    ),
+  )
+  assert_eq(count_substr(body, "ev-metric-threshold"), 0)
+  // No dependency graph SVG.
+  assert_eq(count_substr(body, "ev-dep-svg"), 0)
 
   let expanded = match @compiler.compile(src, { expand_all: true, }) {
     Ok(h) => h
     Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
   }
-  assert_true(contains_str(expanded, "ev-console ev-console-expanded"))
-  assert_eq(count_substr(expanded, "<details class=\"ev-section\" open>"), 4)
   assert_eq(find_duplicate_html_id(expanded), None)
 }
 
@@ -1306,55 +1414,78 @@ test "compile extracts Japanese bold-lead slots, deduplicates unknowns, and nest
   assert_true(contains_str(body, "<table class=\"ev-md-table\">"))
   assert_true(contains_str(body, "<td>120 ms</td>"))
   assert_false(contains_str(body, "| --- |"))
-  // Bold-lead 2-column list and spotlight checkbox toggle rendered.
+  // Bold-lead 2-column list remains in Context.
   assert_true(contains_str(body, "ev-lead-list"))
-  assert_true(contains_str(body, "id=\"ev-spotlight-unknowns\""))
-  // Exact 2 unique unknowns (duplicate inline/nested item collapsed; non-allowlisted key excluded).
-  assert_true(contains_str(body, "ev-unknowns-active"))
-  assert_true(contains_str(body, "<span class=\"ev-count-badge\">2</span>"))
-  // All 4 tradeoff quadrants populated from bold-lead items.
-  let gains = match extract_between(body, "ev-quad-gains", "ev-quad-losses") {
+  // Exact 2 unique unknowns (duplicate inline/nested item collapsed; non-allowlisted key excluded) in header.
+  let header = match
+    extract_between(body, "<header class=\"ev-lineage", "</header>") {
+    Some(h) => h
+    None => fail("missing ev-lineage header")
+  }
+  let unk_panel = match extract_between(header, "ev-open-unknowns", "</div>") {
+    Some(u) => u
+    None => fail("missing ev-open-unknowns in header")
+  }
+  assert_true(contains_str(unk_panel, "<span class=\"ev-open-count\">2</span>"))
+  assert_false(
+    contains_str(
+      unk_panel, "許可リスト外のキーは未確認件数に含めない。",
+    ),
+  )
+  let rev_panel = match extract_between(header, "ev-open-revisit", "</div>") {
+    Some(r) => r
+    None => fail("missing ev-open-revisit in header")
+  }
+  assert_true(
+    contains_str(
+      rev_panel, "1000 件コーパスでの変換時間を計測する。",
+    ),
+  )
+  // All slot kinds populated in Consequences ledger.
+  let ledger = match
+    extract_between(body, "<div class=\"ev-ledger\">", "</section>") {
+    Some(l) => l
+    None => fail("missing ev-ledger in Consequences")
+  }
+  let gains = match extract_between(ledger, "ev-entry-gain", "ev-entry-loss") {
     Some(s) => s
-    None => fail("missing ev-quad-gains")
+    None => fail("missing ev-entry-gain")
   }
   assert_true(
     contains_str(gains, "認識的ドリフトのない 4 象限ボード。"),
   )
-  let losses = match extract_between(body, "ev-quad-losses", "ev-quad-risks") {
+  let losses = match extract_between(ledger, "ev-entry-loss", "ev-entry-risk") {
     Some(s) => s
-    None => fail("missing ev-quad-losses")
+    None => fail("missing ev-entry-loss")
   }
   assert_true(
     contains_str(
       losses, "許可リスト外の表記は原文のみに表示される。",
     ),
   )
-  let risks = match extract_between(body, "ev-quad-risks", "ev-quad-unknowns") {
+  let risks = match
+    extract_between(ledger, "ev-entry-risk", "ev-entry-unknown") {
     Some(s) => s
-    None => fail("missing ev-quad-risks")
+    None => fail("missing ev-entry-risk")
   }
   assert_true(
     contains_str(
       risks, "日本語見出しの語彙拡張は新 ADR が必要。",
     ),
   )
-  assert_true(contains_str(body, "ev-revisit-card"))
+  let unknowns = match
+    extract_between(ledger, "ev-entry-unknown", "ev-entry-revisit") {
+    Some(s) => s
+    None => fail("missing ev-entry-unknown")
+  }
+  assert_true(contains_str(unknowns, "巨大文書でのメモリ上限。"))
+  assert_true(contains_str(unknowns, "印刷時の長表折り返し挙動。"))
+  assert_true(contains_str(ledger, "ev-entry-revisit"))
   assert_true(
     contains_str(
-      body, "1000 件コーパスでの変換時間を計測する。",
+      ledger, "1000 件コーパスでの変換時間を計測する。",
     ),
   )
   // Bold-lead Losses feeds has_cons_tradeoffs, suppressing uncritical verdict audit notice.
   assert_false(contains_str(body, "ev-audit-notice"))
-  // Non-allowlisted bold lead must not appear inside the TL;DR Unknowns card.
-  let unknowns_card = match
-    extract_between(body, "ev-unknowns-active", "ev-verdict-card") {
-    Some(s) => s
-    None => fail("missing ev-unknowns-active card")
-  }
-  assert_false(
-    contains_str(
-      unknowns_card, "許可リスト外のキーは未確認件数に含めない。",
-    ),
-  )
 }

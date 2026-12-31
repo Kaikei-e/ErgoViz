@@ -5,192 +5,39 @@ const I64_MAX : Int64 = 9_223_372_036_854_775_807L
 const I64_HALF_MAX : Int64 = 4_611_686_018_427_387_903L
 
 ///|
-const BREAKDOWN_DEFAULT_WIDTH : Int32 = 760
+const NORMALIZED_PLOT_WIDTH : Int32 = 1000
 
 ///|
-const BREAKDOWN_MIN_WIDTH : Int32 = 64
+const MIN_BAR_SPAN_WIDTH : Int32 = 3
 
 ///|
-const BREAKDOWN_PAD_X : Int32 = 16
-
-///|
-const BREAKDOWN_PAD_Y : Int32 = 12
-
-///|
-const BREAKDOWN_BAR_H : Int32 = 30
-
-///|
-const BARS_MARGIN_X : Int32 = 16
-
-///|
-const BARS_MARGIN_TOP_PLAIN : Int32 = 14
-
-///|
-const BARS_MARGIN_TOP_THRESHOLD : Int32 = 32
-
-///|
-const BARS_MARGIN_BOTTOM : Int32 = 16
-
-///|
-const BARS_LABEL_MIN_W : Int32 = 120
-
-///|
-const BARS_LABEL_MAX_W : Int32 = 260
-
-///|
-const BARS_LABEL_GAP : Int32 = 14
-
-///|
-const BARS_PLOT_W : Int32 = 380
-
-///|
-const BARS_VALUE_GAP : Int32 = 14
-
-///|
-const BARS_VALUE_MIN_W : Int32 = 64
-
-///|
-const BARS_CLAMP_GUIDE_OFFSET : Int32 = 14
-
-///|
-const BARS_BAR_H : Int32 = 20
-
-///|
-const BARS_ROW_H : Int32 = 36
-
-///|
-const BARS_ROW_H_NOTE : Int32 = 50
-
-///|
-const BARS_ROW_GAP : Int32 = 8
-
-///|
-const BARS_MIN_BAR_PX : Int32 = 4
-
-///|
-const BARS_CHAR_PX : Int32 = 8
-
-///|
-/// Input item for a stacked `ev-metrics` breakdown bar in `Int64` milli-units.
+/// Horizontal pixel span in a normalized 0..1000 SVG viewBox coordinate space.
 #derive(Debug, Eq)
-pub(all) struct BreakdownInput {
-  label : String
-  value_milli : Int64
-  raw_value : String
-  tone : String
+pub(all) struct MetricSpan {
+  x : Int32
+  width : Int32
 }
 
 ///|
-/// Input item for a horizontal value or min-max range bar in `Int64` milli-units.
+/// Shared scale and optional normalized threshold x-position for metric bar rows.
 #derive(Debug, Eq)
-pub(all) struct MetricBarInput {
-  label : String
-  min_milli : Int64
+pub(all) struct BarScale {
   max_milli : Int64
-  is_range : Bool
-  raw_display : String
-  note : String?
-  tone : String
+  threshold_x : Int32?
 }
 
 ///|
-/// Optional threshold guideline for horizontal `ev-metrics` bar charts.
-#derive(Debug, Eq)
-pub(all) struct MetricThresholdInput {
-  value_milli : Int64
-  raw_value : String
-  label : String?
-}
-
-///|
-/// Positioned integer segment of a stacked breakdown bar.
-/// `percent_tenths` encodes fixed-point tenths of a percent (for example `543` = `54.3%`).
-#derive(Debug, Eq)
-pub(all) struct BreakdownSegment {
-  label : String
-  raw_value : String
-  tone : String
-  percent_tenths : Int32
-  x : Int32
-  y : Int32
-  width : Int32
-  height : Int32
-}
-
-///|
-/// Complete pure-integer layout of a stacked breakdown bar.
-#derive(Debug, Eq)
-pub(all) struct BreakdownLayout {
-  width : Int32
-  height : Int32
-  bar_x : Int32
-  bar_y : Int32
-  bar_width : Int32
-  bar_height : Int32
-  total_milli : Int64
-  segments : Array[BreakdownSegment]
-}
-
-///|
-/// Positioned horizontal row for a single value or range metric bar.
-#derive(Debug, Eq)
-pub(all) struct MetricBarRow {
-  label : String
-  raw_display : String
-  note : String?
-  tone : String
-  is_range : Bool
-  row_y : Int32
-  bar_x : Int32
-  bar_y : Int32
-  bar_width : Int32
-  bar_height : Int32
-  value_label_x : Int32
-  value_label_y : Int32
-}
-
-///|
-/// Positioned vertical guideline for a threshold or clamped right-edge break limit.
-#derive(Debug, Eq)
-pub(all) struct MetricThresholdGuide {
-  x : Int32
-  y1 : Int32
-  y2 : Int32
-  label : String
-  clamped : Bool
-}
-
-///|
-/// Complete pure-integer layout of a horizontal `ev-metrics` bar chart.
-#derive(Debug, Eq)
-pub(all) struct MetricBarsLayout {
-  width : Int32
-  height : Int32
-  plot_x : Int32
-  plot_y : Int32
-  plot_width : Int32
-  plot_height : Int32
-  scale_max_milli : Int64
-  unit : String?
-  rows : Array[MetricBarRow]
-  threshold : MetricThresholdGuide?
-}
-
-///|
-/// Scale a non-negative `Int64` value against `max_val` into `[0, px]` using exact
-/// half-up integer rounding without floating-point math or `Int64` overflow.
-pub fn scale_milli_to_px(val : Int64, max_val : Int64, px : Int32) -> Int32 {
-  if val <= 0L || max_val <= 0L || px <= 0 {
-    return 0
-  }
-  if val >= max_val {
-    return px
-  }
+/// Compute `(floor(val * px / max_val), remainder)` for `0 < val < max_val` and
+/// `px > 0` without floating-point math or integer overflow.
+fn scale_milli_divmod(
+  val : Int64,
+  max_val : Int64,
+  px : Int32,
+) -> (Int32, UInt64) {
   let s = px.to_int64()
-  let half = max_val / 2L
-  let budget = I64_MAX - half
-  if val <= budget / s {
-    return ((val * s + half) / max_val).to_int()
+  if val <= I64_MAX / s {
+    let prod = val * s
+    return ((prod / max_val).to_int(), (prod % max_val).reinterpret_as_uint64())
   }
   // Exact binary multiply-modulo in UInt64; since max_val <= INT64_MAX,
   // 2 * max_val cannot overflow UInt64.
@@ -215,27 +62,25 @@ pub fn scale_milli_to_px(val : Int64, max_val : Int64, px : Int32) -> Int32 {
     }
     bit = bit - 1
   }
-  if rem << 1 >= den {
-    q = q + 1UL
-  }
-  let limit = px.to_uint64()
-  if q > limit {
-    px
-  } else {
-    q.to_int()
-  }
+  (q.to_int(), rem)
 }
 
 ///|
-/// Format integer tenths of a percent (`543` -> `"54.3%"`, `500` -> `"50%"`, `0` -> `"0%"`).
-pub fn format_percent_tenths(tenths : Int32) -> String {
-  let t = if tenths < 0 { 0 } else { tenths }
-  let whole = t / 10
-  let frac = t % 10
-  if frac == 0 {
-    whole.to_string() + "%"
+/// Scale a non-negative `Int64` value against `max_val` into `[0, px]` using exact
+/// half-up integer rounding without floating-point math or `Int64` overflow.
+pub fn scale_milli_to_px(val : Int64, max_val : Int64, px : Int32) -> Int32 {
+  if val <= 0L || max_val <= 0L || px <= 0 {
+    return 0
+  }
+  if val >= max_val {
+    return px
+  }
+  let (q, rem) = scale_milli_divmod(val, max_val, px)
+  let den = max_val.reinterpret_as_uint64()
+  if rem << 1 >= den {
+    min_int(px, q + 1)
   } else {
-    whole.to_string() + "." + frac.to_string() + "%"
+    q
   }
 }
 
@@ -266,82 +111,30 @@ fn threshold_within_double(t_val : Int64, max_bar : Int64) -> Bool {
 }
 
 ///|
-fn build_threshold_label(t : MetricThresholdInput, unit : String?) -> String {
-  let unit_suffix = match unit {
-    Some(u) => if u.is_empty() { "" } else { " " + u }
-    None => ""
+/// Clamp negative inputs to zero and shift uniformly if the sum overflows `Int64`.
+fn normalize_breakdown_values(
+  values_milli : Array[Int64],
+) -> (Array[Int64], Array[Bool], Int32, Int64)? {
+  let n = values_milli.length()
+  if n == 0 {
+    return None
   }
-  match t.label {
-    Some(lbl) =>
-      if lbl.is_empty() {
-        t.raw_value + unit_suffix
-      } else {
-        lbl + " (" + t.raw_value + unit_suffix + ")"
-      }
-    None => t.raw_value + unit_suffix
-  }
-}
-
-///|
-/// Lay out a stacked proportional breakdown bar in pure integer coordinates.
-/// Every positive item receives at least `2px` visible width whenever space permits,
-/// while guaranteeing `sum(segment.width) == bar_width` and a flush trailing edge.
-pub fn layout_breakdown_bar(
-  items : Array[BreakdownInput],
-  total_width? : Int32,
-) -> BreakdownLayout {
-  let w = match total_width {
-    Some(v) => max_int(BREAKDOWN_MIN_WIDTH, v)
-    None => BREAKDOWN_DEFAULT_WIDTH
-  }
-  let bar_x = BREAKDOWN_PAD_X
-  let bar_y = BREAKDOWN_PAD_Y
-  let bar_width = max_int(0, w - BREAKDOWN_PAD_X * 2)
-  let bar_height = BREAKDOWN_BAR_H
-  let height = BREAKDOWN_BAR_H + BREAKDOWN_PAD_Y * 2
-  let n = items.length()
-  if n == 0 || bar_width == 0 {
-    return {
-      width: w,
-      height,
-      bar_x,
-      bar_y,
-      bar_width,
-      bar_height,
-      total_milli: 0L,
-      segments: [],
-    }
-  }
-  let raw_vals : Array[Int64] = []
+  let scaled_vals : Array[Int64] = []
   let is_pos : Array[Bool] = []
   let mut pos_count : Int32 = 0
-  for item in items {
-    if item.value_milli > 0L {
-      raw_vals.push(item.value_milli)
+  for v in values_milli {
+    if v > 0L {
+      scaled_vals.push(v)
       is_pos.push(true)
       pos_count = pos_count + 1
     } else {
-      raw_vals.push(0L)
+      scaled_vals.push(0L)
       is_pos.push(false)
     }
   }
-  let (total_milli, raw_overflow) = sum_non_negative_i64(raw_vals)
+  let (total_milli, raw_overflow) = sum_non_negative_i64(scaled_vals)
   if total_milli == 0L || pos_count == 0 {
-    return {
-      width: w,
-      height,
-      bar_x,
-      bar_y,
-      bar_width,
-      bar_height,
-      total_milli: 0L,
-      segments: [],
-    }
-  }
-  // If raw values overflow signed Int64 when summed, shift uniformly until exact sum fits.
-  let scaled_vals : Array[Int64] = []
-  for v in raw_vals {
-    scaled_vals.push(v)
+    return None
   }
   let mut scaled_total = total_milli
   let mut overflowed = raw_overflow
@@ -353,42 +146,88 @@ pub fn layout_breakdown_bar(
     scaled_total = next_total
     overflowed = next_ov
   }
+  Some((scaled_vals, is_pos, pos_count, scaled_total))
+}
 
-  let min_px : Int32 = if pos_count * 2 <= bar_width {
-    2
-  } else if pos_count <= bar_width {
-    1
-  } else {
-    0
-  }
-  let widths : Array[Int32] = []
-  let mut width_sum : Int32 = 0
-  for i = 0; i < n; i = i + 1 {
-    if is_pos[i] {
-      let raw_px = scale_milli_to_px(scaled_vals[i], scaled_total, bar_width)
-      let seg_w = max_int(min_px, raw_px)
-      widths.push(seg_w)
-      width_sum = width_sum + seg_w
+///|
+/// Allocate `target_sum` integer units across `scaled_vals` using Hamilton
+/// largest-remainder rounding so the resulting array sums to `target_sum`.
+fn allocate_largest_remainder(
+  scaled_vals : Array[Int64],
+  scaled_total : Int64,
+  target_sum : Int32,
+) -> Array[Int32] {
+  let n = scaled_vals.length()
+  let quotas : Array[Int32] = []
+  let rems : Array[UInt64] = []
+  let used_bonus : Array[Bool] = []
+  let mut used_sum : Int32 = 0
+  for v in scaled_vals {
+    if v <= 0L {
+      quotas.push(0)
+      rems.push(0UL)
+    } else if v >= scaled_total {
+      quotas.push(target_sum)
+      rems.push(0UL)
     } else {
-      widths.push(0)
+      let (q, rem) = scale_milli_divmod(v, scaled_total, target_sum)
+      quotas.push(q)
+      rems.push(rem)
     }
+    used_bonus.push(false)
+    used_sum = used_sum + quotas[quotas.length() - 1]
   }
-
-  // Reconcile rounding or min-width lift so sum(widths) == bar_width exactly.
-  if width_sum < bar_width {
+  let mut deficit = target_sum - used_sum
+  while deficit > 0 {
     let mut best_idx : Int32 = -1
-    let mut best_w : Int32 = -1
+    let mut best_rem : UInt64 = 0UL
     for i = 0; i < n; i = i + 1 {
-      if is_pos[i] && widths[i] > best_w {
-        best_w = widths[i]
-        best_idx = i
+      if !used_bonus[i] && scaled_vals[i] > 0L {
+        if best_idx < 0 || rems[i] > best_rem {
+          best_idx = i
+          best_rem = rems[i]
+        }
       }
     }
-    if best_idx >= 0 {
-      widths[best_idx] = widths[best_idx] + (bar_width - width_sum)
+    if best_idx < 0 {
+      break
     }
-  } else if width_sum > bar_width {
-    let mut excess = width_sum - bar_width
+    quotas[best_idx] = quotas[best_idx] + 1
+    used_bonus[best_idx] = true
+    deficit = deficit - 1
+  }
+  quotas
+}
+
+///|
+/// Compute contiguous horizontal spans in `[0, 1000]` for breakdown segments.
+/// Widths sum to `1000` whenever any input is positive, and every positive item
+/// receives at least `1` unit when at most `1000` positive items exist.
+pub fn breakdown_spans(values_milli : Array[Int64]) -> Array[MetricSpan] {
+  let n = values_milli.length()
+  if n == 0 {
+    return []
+  }
+  let (scaled_vals, is_pos, pos_count, scaled_total) = match
+    normalize_breakdown_values(values_milli) {
+    Some(norm) => norm
+    None => return Array::make(n, { x: 0, width: 0, })
+  }
+  let widths = allocate_largest_remainder(
+    scaled_vals,
+    scaled_total,
+    NORMALIZED_PLOT_WIDTH,
+  )
+  let min_px : Int32 = if pos_count <= NORMALIZED_PLOT_WIDTH { 1 } else { 0 }
+  if min_px > 0 {
+    let mut width_sum : Int32 = NORMALIZED_PLOT_WIDTH
+    for i = 0; i < n; i = i + 1 {
+      if is_pos[i] && widths[i] < min_px {
+        width_sum = width_sum + (min_px - widths[i])
+        widths[i] = min_px
+      }
+    }
+    let mut excess = width_sum - NORMALIZED_PLOT_WIDTH
     while excess > 0 {
       let mut best_idx : Int32 = -1
       let mut best_w = min_px
@@ -405,221 +244,82 @@ pub fn layout_breakdown_bar(
       excess = excess - 1
     }
   }
-
-  let segments : Array[BreakdownSegment] = []
-  let mut cur_x = bar_x
-  for i = 0; i < n; i = i + 1 {
-    let item = items[i]
-    let pct = if is_pos[i] {
-      scale_milli_to_px(scaled_vals[i], scaled_total, 1000)
-    } else {
-      0
-    }
-    let seg_w = widths[i]
-    segments.push({
-      label: item.label,
-      raw_value: item.raw_value,
-      tone: item.tone,
-      percent_tenths: pct,
-      x: cur_x,
-      y: bar_y,
-      width: seg_w,
-      height: bar_height,
-    })
-    cur_x = cur_x + seg_w
+  let spans : Array[MetricSpan] = []
+  let mut cursor : Int32 = 0
+  for w in widths {
+    spans.push({ x: cursor, width: w, })
+    cursor = cursor + w
   }
-  {
-    width: w,
-    height,
-    bar_x,
-    bar_y,
-    bar_width,
-    bar_height,
-    total_milli,
-    segments,
+  spans
+}
+
+///|
+/// Compute percentage tenths (summing to `1000`) for breakdown items using
+/// overflow-safe largest-remainder rounding.
+pub fn breakdown_percent_tenths(values_milli : Array[Int64]) -> Array[Int32] {
+  let n = values_milli.length()
+  if n == 0 {
+    return []
+  }
+  match normalize_breakdown_values(values_milli) {
+    Some((scaled_vals, _, _, scaled_total)) =>
+      allocate_largest_remainder(scaled_vals, scaled_total, 1000)
+    None => Array::make(n, 0)
   }
 }
 
 ///|
-/// Lay out a horizontal value/range bar chart using pure `Int64` fixed-point scaling.
-/// When `threshold` exceeds `2 * max(bars)`, the scale stays at `max(bars)` and a
-/// clamped right-edge break guide is emitted at `plot_x + plot_width + 14`.
-pub fn layout_metric_bars(
-  items : Array[MetricBarInput],
-  unit? : String,
-  threshold? : MetricThresholdInput,
-) -> MetricBarsLayout {
-  if items.is_empty() {
-    return {
-      width: 0,
-      height: 0,
-      plot_x: 0,
-      plot_y: 0,
-      plot_width: 0,
-      plot_height: 0,
-      scale_max_milli: 0L,
-      unit,
-      rows: [],
-      threshold: None,
-    }
-  }
-  let mut max_label_units : Int32 = 0
-  let unit_extra_units : Int32 = match unit {
-    Some(u) => if u.is_empty() { 0 } else { 1 + estimate_text_units(u) }
-    None => 0
-  }
-  let mut max_val_units : Int32 = 0
+/// Compute the shared scale and optional normalized threshold x-position for
+/// horizontal metric bar rows. Thresholds above `2 * max(bars)` keep the scale
+/// at `max(bars)` and return `threshold_x = None`.
+pub fn bar_scale(
+  maxes_milli : Array[Int64],
+  threshold_milli : Int64?,
+) -> BarScale {
   let mut max_bar = 0L
-  for item in items {
-    max_label_units = max_int(max_label_units, estimate_text_units(item.label))
-    max_val_units = max_int(
-      max_val_units,
-      estimate_text_units(item.raw_display) + unit_extra_units,
-    )
-    let lo = if item.min_milli > 0L { item.min_milli } else { 0L }
-    let raw_hi = if item.max_milli > 0L { item.max_milli } else { 0L }
-    let hi = if item.is_range && raw_hi < lo { lo } else { raw_hi }
-    if hi > max_bar {
-      max_bar = hi
+  for v in maxes_milli {
+    if v > max_bar {
+      max_bar = v
     }
   }
-  let label_w = max_int(
-    BARS_LABEL_MIN_W,
-    min_int(BARS_LABEL_MAX_W, max_label_units * BARS_CHAR_PX + 16),
-  )
-  let value_gutter_w = max_int(
-    BARS_VALUE_MIN_W,
-    max_val_units * BARS_CHAR_PX + 16,
-  )
-  let plot_x = BARS_MARGIN_X + label_w + BARS_LABEL_GAP
-  let plot_width = BARS_PLOT_W
-
-  let mut scale_max = max_bar
-  let mut has_guide = false
-  let mut guide_x : Int32 = 0
-  let mut guide_label = ""
-  let mut guide_clamped = false
-  match threshold {
+  match threshold_milli {
+    None => { max_milli: max_bar, threshold_x: None, }
     Some(t) =>
-      if t.value_milli > 0L {
-        has_guide = true
-        guide_label = build_threshold_label(t, unit)
-        if max_bar == 0L {
-          scale_max = t.value_milli
-          guide_clamped = false
-          guide_x = plot_x +
-            scale_milli_to_px(t.value_milli, scale_max, plot_width)
-        } else if threshold_within_double(t.value_milli, max_bar) {
-          scale_max = if t.value_milli > max_bar {
-            t.value_milli
-          } else {
-            max_bar
-          }
-          guide_clamped = false
-          guide_x = plot_x +
-            scale_milli_to_px(t.value_milli, scale_max, plot_width)
-        } else {
-          scale_max = max_bar
-          guide_clamped = true
-          guide_x = plot_x + plot_width + BARS_CLAMP_GUIDE_OFFSET
-        }
-      }
-    None => ()
-  }
-
-  let plot_y = if has_guide {
-    BARS_MARGIN_TOP_THRESHOLD
-  } else {
-    BARS_MARGIN_TOP_PLAIN
-  }
-  let value_label_x = if guide_clamped {
-    plot_x + plot_width + BARS_CLAMP_GUIDE_OFFSET + BARS_VALUE_GAP
-  } else {
-    plot_x + plot_width + BARS_VALUE_GAP
-  }
-
-  let rows : Array[MetricBarRow] = []
-  let mut cur_y = plot_y
-  for i = 0; i < items.length(); i = i + 1 {
-    let item = items[i]
-    let row_h = if has_non_empty_text(item.note) {
-      BARS_ROW_H_NOTE
-    } else {
-      BARS_ROW_H
-    }
-    let bar_y = cur_y + (BARS_ROW_H - BARS_BAR_H) / 2
-    let lo = if item.min_milli > 0L { item.min_milli } else { 0L }
-    let raw_hi = if item.max_milli > 0L { item.max_milli } else { 0L }
-    let hi = if item.is_range && raw_hi < lo { lo } else { raw_hi }
-    let (bar_x, bar_width) = if item.is_range {
-      let start_px = scale_milli_to_px(lo, scale_max, plot_width)
-      let end_px = scale_milli_to_px(hi, scale_max, plot_width)
-      let raw_bw = max_int(BARS_MIN_BAR_PX, end_px - start_px)
-      if start_px + raw_bw > plot_width {
-        let clamped_bw = min_int(raw_bw, plot_width)
-        (plot_x + max_int(0, plot_width - clamped_bw), clamped_bw)
+      if t <= 0L {
+        { max_milli: max_bar, threshold_x: None, }
+      } else if max_bar == 0L {
+        { max_milli: t, threshold_x: Some(NORMALIZED_PLOT_WIDTH), }
+      } else if threshold_within_double(t, max_bar) {
+        let scale_max = if t > max_bar { t } else { max_bar }
+        let tx = scale_milli_to_px(t, scale_max, NORMALIZED_PLOT_WIDTH)
+        { max_milli: scale_max, threshold_x: Some(tx), }
       } else {
-        (plot_x + start_px, raw_bw)
+        { max_milli: max_bar, threshold_x: None, }
       }
-    } else if hi > 0L {
-      (
-        plot_x,
-        max_int(BARS_MIN_BAR_PX, scale_milli_to_px(hi, scale_max, plot_width)),
-      )
-    } else {
-      (plot_x, 0)
-    }
-    rows.push({
-      label: item.label,
-      raw_display: item.raw_display,
-      note: item.note,
-      tone: item.tone,
-      is_range: item.is_range,
-      row_y: cur_y,
-      bar_x,
-      bar_y,
-      bar_width,
-      bar_height: BARS_BAR_H,
-      value_label_x,
-      value_label_y: bar_y + BARS_BAR_H / 2 + 4,
-    })
-    cur_y = cur_y + row_h
-    if i + 1 < items.length() {
-      cur_y = cur_y + BARS_ROW_GAP
-    }
   }
-  let plot_height = cur_y - plot_y
-  let guide : MetricThresholdGuide? = if has_guide {
-    Some({
-      x: guide_x,
-      y1: plot_y - 4,
-      y2: plot_y + plot_height + 4,
-      label: guide_label,
-      clamped: guide_clamped,
-    })
+}
+
+///|
+/// Compute a normalized `[0, 1000]` span for a metric bar or range against
+/// `scale`, guaranteeing a minimum width of `3` for any positive maximum.
+pub fn bar_span(
+  min_milli : Int64,
+  max_milli : Int64,
+  scale : BarScale,
+) -> MetricSpan {
+  let lo = if min_milli > 0L { min_milli } else { 0L }
+  let raw_hi = if max_milli > 0L { max_milli } else { 0L }
+  let hi = if raw_hi < lo { lo } else { raw_hi }
+  if scale.max_milli <= 0L || hi <= 0L {
+    return { x: 0, width: 0, }
+  }
+  let start_px = scale_milli_to_px(lo, scale.max_milli, NORMALIZED_PLOT_WIDTH)
+  let end_px = scale_milli_to_px(hi, scale.max_milli, NORMALIZED_PLOT_WIDTH)
+  let raw_w = max_int(MIN_BAR_SPAN_WIDTH, end_px - start_px)
+  if start_px + raw_w > NORMALIZED_PLOT_WIDTH {
+    let clamped_w = min_int(raw_w, NORMALIZED_PLOT_WIDTH)
+    { x: max_int(0, NORMALIZED_PLOT_WIDTH - clamped_w), width: clamped_w, }
   } else {
-    None
-  }
-  let base_w = value_label_x + value_gutter_w + BARS_MARGIN_X
-  let total_width = if has_guide {
-    max_int(
-      base_w,
-      guide_x + estimate_text_units(guide_label) * 4 + BARS_MARGIN_X,
-    )
-  } else {
-    base_w
-  }
-  let total_height = plot_y + plot_height + BARS_MARGIN_BOTTOM
-  {
-    width: total_width,
-    height: total_height,
-    plot_x,
-    plot_y,
-    plot_width,
-    plot_height,
-    scale_max_milli: scale_max,
-    unit,
-    rows,
-    threshold: guide,
+    { x: start_px, width: raw_w, }
   }
 }

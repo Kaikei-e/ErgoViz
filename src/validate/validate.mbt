@@ -3,16 +3,6 @@
 const MAX_INPUT_CODE_UNITS : Int32 = 4_194_304
 
 ///|
-#derive(Eq)
-priv enum SlotKind {
-  Pros
-  ConsTradeoffs
-  Risks
-  Unknowns
-  RevisitThreshold
-}
-
-///|
 priv struct SlotBuckets {
   pros : Array[@ir.Block]
   seen_pros : Map[String, Bool]
@@ -402,6 +392,9 @@ fn convert_raw_block(
 
 ///|
 fn classify_section_kind(raw_text : String) -> @ir.SectionKind {
+  if @outline.is_alternatives_heading(raw_text) {
+    return @ir.SectionKind::Alternatives
+  }
   match raw_text {
     "Status" | "ステータス" => @ir.SectionKind::Status
     "Context" | "コンテキスト" => @ir.SectionKind::Context
@@ -412,12 +405,6 @@ fn classify_section_kind(raw_text : String) -> @ir.SectionKind {
     | "Benchmarks"
     | "根拠"
     | "根拠（調査結果・出典）" => @ir.SectionKind::Evidence
-    "Alternatives"
-    | "Considered Alternatives"
-    | "Alternatives Considered"
-    | "Options Considered"
-    | "検討した代替案"
-    | "代替案と棄却理由" => @ir.SectionKind::Alternatives
     "Related ADRs" | "Related Decisions" | "関連ADR" | "関連 ADR" =>
       @ir.SectionKind::Related
     _ => @ir.SectionKind::Other(raw_text)
@@ -611,72 +598,6 @@ fn is_slot_trailing_punct(ch : Char) -> Bool {
 }
 
 ///|
-fn is_slot_prefix_boundary(ch : Char) -> Bool {
-  ch == '・' ||
-  ch == 'と' ||
-  ch == '、' ||
-  ch == '／' ||
-  ch == '/' ||
-  ch == '（' ||
-  ch == '(' ||
-  ch == ' '
-}
-
-///|
-let slot_allowlist : Array[(String, SlotKind)] = [
-  ("Unknowns", SlotKind::Unknowns),
-  ("Unverified", SlotKind::Unknowns),
-  ("Open Questions", SlotKind::Unknowns),
-  ("未確認", SlotKind::Unknowns),
-  ("未確認事項", SlotKind::Unknowns),
-  ("確かめていないこと", SlotKind::Unknowns),
-  ("未決事項", SlotKind::Unknowns),
-  ("確かめていない範囲", SlotKind::Unknowns),
-  ("Revisit Threshold", SlotKind::RevisitThreshold),
-  ("Verification Gates", SlotKind::RevisitThreshold),
-  ("決定を覆す条件", SlotKind::RevisitThreshold),
-  ("決定を覆す条件（Threshold）", SlotKind::RevisitThreshold),
-  ("今後の検証ゲート", SlotKind::RevisitThreshold),
-  ("見直し条件", SlotKind::RevisitThreshold),
-  ("Pros", SlotKind::Pros),
-  ("Gains", SlotKind::Pros),
-  ("Benefits", SlotKind::Pros),
-  ("得るもの", SlotKind::Pros),
-  ("メリット", SlotKind::Pros),
-  ("利点", SlotKind::Pros),
-  ("Cons", SlotKind::ConsTradeoffs),
-  ("Cons / Tradeoffs", SlotKind::ConsTradeoffs),
-  ("Tradeoffs", SlotKind::ConsTradeoffs),
-  ("Losses", SlotKind::ConsTradeoffs),
-  ("失うもの", SlotKind::ConsTradeoffs),
-  ("デメリット", SlotKind::ConsTradeoffs),
-  ("トレードオフ", SlotKind::ConsTradeoffs),
-  ("Risks", SlotKind::Risks),
-  ("Accepted Risks", SlotKind::Risks),
-  ("引き受けるリスク", SlotKind::Risks),
-  ("リスク", SlotKind::Risks),
-]
-
-///|
-fn strip_trailing_single_punct(raw : String) -> String {
-  let trimmed = trim_ws(raw)
-  let chars : Array[Char] = []
-  for ch in trimmed {
-    chars.push(ch)
-  }
-  let len = chars.length()
-  if len > 0 && is_slot_trailing_punct(chars[len - 1]) {
-    let buf = StringBuilder()
-    for i = 0; i < len - 1; i = i + 1 {
-      buf.write_char(chars[i])
-    }
-    trim_ws(buf.to_string())
-  } else {
-    trimmed
-  }
-}
-
-///|
 fn trim_leading_ws(s : String) -> String {
   let chars : Array[Char] = []
   for ch in s {
@@ -697,57 +618,6 @@ fn trim_leading_ws(s : String) -> String {
     i += 1
   }
   buf.to_string()
-}
-
-///|
-/// Matches `key_chars` against `term` using exact or boundary-delimited prefix
-/// matching, returning the matched scalar count so callers can pick the longest
-/// matching allowlist term.
-fn match_slot_term_len(key_chars : Array[Char], term : String) -> Int32? {
-  let klen = key_chars.length()
-  let mut i = 0
-  for ch in term {
-    if i >= klen || key_chars[i] != ch {
-      return None
-    }
-    i += 1
-  }
-  if i == klen || is_slot_prefix_boundary(key_chars[i]) {
-    Some(i)
-  } else {
-    None
-  }
-}
-
-///|
-fn classify_slot_key(raw_key : String) -> SlotKind? {
-  let trimmed = trim_ws(raw_key)
-  if trimmed.is_empty() {
-    return None
-  }
-  let key_chars : Array[Char] = []
-  for ch in trimmed {
-    key_chars.push(ch)
-  }
-  let mut best_len = 0
-  let mut best_kind : SlotKind? = None
-  for entry in slot_allowlist {
-    let (term, kind) = entry
-    match match_slot_term_len(key_chars, term) {
-      Some(matched_len) =>
-        if matched_len > best_len {
-          best_len = matched_len
-          best_kind = Some(kind)
-        }
-      None => ()
-    }
-  }
-  best_kind
-}
-
-///|
-fn classify_slot_heading(raw_text : String) -> SlotKind? {
-  classify_slot_key(strip_trailing_single_punct(raw_text))
 }
 
 ///|
@@ -926,27 +796,27 @@ fn split_leading_bold_key(
 
 ///|
 fn route_slot_block(
-  slot : SlotKind,
+  slot : @outline.SlotKind,
   blk : @ir.Block,
   slots : SlotBuckets,
 ) -> Unit {
   match slot {
-    SlotKind::Pros =>
+    @outline.SlotKind::Pros =>
       match filter_slot_block(blk, slots.seen_pros, None) {
         Some(filtered) => slots.pros.push(filtered)
         None => ()
       }
-    SlotKind::ConsTradeoffs =>
+    @outline.SlotKind::ConsTradeoffs =>
       match filter_slot_block(blk, slots.seen_cons_tradeoffs, None) {
         Some(filtered) => slots.cons_tradeoffs.push(filtered)
         None => ()
       }
-    SlotKind::Risks =>
+    @outline.SlotKind::Risks =>
       match filter_slot_block(blk, slots.seen_risks, None) {
         Some(filtered) => slots.risks.push(filtered)
         None => ()
       }
-    SlotKind::Unknowns =>
+    @outline.SlotKind::Unknowns =>
       match
         filter_slot_block(
           blk,
@@ -956,7 +826,7 @@ fn route_slot_block(
         Some(filtered) => slots.unknowns.push(filtered)
         None => ()
       }
-    SlotKind::RevisitThreshold =>
+    @outline.SlotKind::RevisitThreshold =>
       match filter_slot_block(blk, slots.seen_revisit_thresholds, None) {
         Some(filtered) => slots.revisit_thresholds.push(filtered)
         None => ()
@@ -974,10 +844,10 @@ fn extract_bold_lead_slots(
     match split_leading_bold_key(item.inlines, !item.children.is_empty()) {
       None => ()
       Some((key, remaining)) =>
-        match classify_slot_key(key) {
+        match @outline.classify_slot_key(key) {
           None => ()
           Some(slot) => {
-            if unknowns_only && slot != SlotKind::Unknowns {
+            if unknowns_only && slot != @outline.SlotKind::Unknowns {
               continue
             }
             if !is_placeholder_text(inlines_to_plain_text(remaining)) {
@@ -1192,7 +1062,7 @@ pub fn parse_and_validate_with_schema(
   let seen_required : Array[Bool] = Array::make(req_count, false)
   let mut max_required_seen : Int32 = -1
   let expected_order = format_required_order(schema.required_sections)
-  let mut active_slot : SlotKind? = None
+  let mut active_slot : @outline.SlotKind? = None
 
   for raw_block in parsed.blocks {
     match raw_block {
@@ -1252,17 +1122,18 @@ pub fn parse_and_validate_with_schema(
           cur_sec.blocks.push(blk)
           if cur_sec.kind == @ir.SectionKind::Consequences {
             if level == slot_level {
-              active_slot = classify_slot_heading(raw_text)
+              active_slot = @outline.classify_slot_heading(raw_text)
             } else if level < slot_level {
               active_slot = None
             } else {
               match active_slot {
-                Some(SlotKind::Unknowns) => ()
-                Some(SlotKind::RevisitThreshold) =>
+                Some(@outline.SlotKind::Unknowns) => ()
+                Some(@outline.SlotKind::RevisitThreshold) =>
                   slots.revisit_thresholds.push(blk)
-                Some(SlotKind::Pros) => slots.pros.push(blk)
-                Some(SlotKind::ConsTradeoffs) => slots.cons_tradeoffs.push(blk)
-                Some(SlotKind::Risks) => slots.risks.push(blk)
+                Some(@outline.SlotKind::Pros) => slots.pros.push(blk)
+                Some(@outline.SlotKind::ConsTradeoffs) =>
+                  slots.cons_tradeoffs.push(blk)
+                Some(@outline.SlotKind::Risks) => slots.risks.push(blk)
                 None => ()
               }
             }

@@ -7,7 +7,8 @@ Verifies the compiled Core WASM linear-memory artifact (`wasm_abi.wasm`) against
   - ADR-000006: Single-file Zero-JS HTML5, strict meta CSP SHA-256, XSS defenses
   - ADR-000007: Core WASM UTF-8 envelope ABI and flags bitmask across dual hosts
   - ADR-000008: Optional docdag.yaml schema injection and compile_utf8_with_config ABI
-  - ADR-000009: Zero-JS 5-lens pure-CSS console, structured bold-lead slots, nested list tables, ev-flow, and ev-metrics
+  - ADR-000009: Structured bold-lead slots, nested list tables, ev-flow, and ev-metrics
+  - ADR-000013: Single-column ADR layout, lineage header, open-items summary, consequence ledger, and HTML/SVG figures
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ FORBIDDEN_ELEMENTS = frozenset(
         "use",
         "base",
         "form",
+        "input",
+        "label",
     }
 )
 
@@ -166,6 +169,29 @@ class _SecurityHtmlAuditParser(HTMLParser):
             self.head_closed = True
 
 
+def find_unresolved_compiler_fragments(
+    parser: _SecurityHtmlAuditParser,
+) -> list[str]:
+    """Return compiler-generated href="#..." fragments whose target id is missing."""
+    unresolved: list[str] = []
+    for attrs in parser.links:
+        href = attrs.get("href") or ""
+        if not href.startswith("#"):
+            continue
+        class_tokens = set((attrs.get("class") or "").split())
+        if "ev-link-fragment" in class_tokens:
+            continue
+        target_id = href[1:]
+        if not target_id or target_id not in parser.seen_ids:
+            unresolved.append(href)
+    return unresolved
+
+
+def extract_section_classes(body: str) -> list[str]:
+    """Return rendered section modifier classes in document order."""
+    return re.findall(r'<section class="ev-section (ev-section-[a-z]+)"', body)
+
+
 def verify_html_security_contract(
     html_bytes: bytes,
     *,
@@ -222,6 +248,9 @@ def verify_html_security_contract(
         "<set",
         "<link",
         "<img",
+        "<form",
+        "<input",
+        "<label",
         "<details name=",
     ):
         assert raw_forbidden not in html_lower, (
@@ -254,7 +283,9 @@ def verify_html_security_contract(
     assert first_head_tag == "meta"
     assert first_head_attrs.get("http-equiv") == "Content-Security-Policy"
 
-    assert parser.details_attrs, "ADR HTML should render section <details> elements"
+    unresolved = find_unresolved_compiler_fragments(parser)
+    assert not unresolved, f"Unresolved compiler fragment hrefs: {unresolved}"
+
     for idx, attrs in enumerate(parser.details_attrs):
         if expand_all:
             assert "open" in attrs, f"<details> #{idx} missing open attribute under expand_all=1"
@@ -513,9 +544,9 @@ def test_dogfood_repo_adrs_dual_host(
     )
     html = verify_html_security_contract(html_bytes, expand_all=(flags == 1))
     body = extract_html_body(html)
-    assert re.search(r'<li>.*?<ul class="ev-list"><li>.*?</ul></li>', body), (
-        f"Expected genuine nested <ul> inside <li> for dogfooded ADR {adr_id}"
-    )
+    assert re.search(
+        r'<li[^>]*>.*?<ul class="ev-list">.*?<li[^>]*>.*?</ul>.*?</li>', body
+    ), f"Expected genuine nested <ul> inside <li> for dogfooded ADR {adr_id}"
     assert "\n- " not in body, (
         f"Collapsed raw newline bullet text leaked into rendered HTML for ADR {adr_id}"
     )
@@ -644,27 +675,65 @@ children:
     html = verify_html_security_contract(html_bytes, expand_all=(flags == 1))
     body = extract_html_body(html)
 
-    # Plane 2 Unknowns card: 2 items + 1 `?` cell = 3
-    assert "ev-unknowns-active" in body
-    assert '<span class="ev-count-badge">3</span>' in body
-    assert "1 unknown rating cell (?) in decision matrices." in body
-    assert "ev-revisit-card" in body
+    # Header state and note
+    assert '<header class="ev-lineage ev-is-proposed">' in body
+    assert (
+        '<p class="ev-state"><strong class="ev-state-word">proposed</strong>'
+        '<span class="ev-state-note">Not binding yet</span></p>'
+    ) in body
+    assert '<span class="ev-id">ADR-000099</span>' in body
+    assert '<p class="ev-choice">Recommended: <a href="#ev-cmp-1">線形 WASM</a></p>' in body
+
+    # Open items in ev-out: 2 unknown items + 1 `?` cell = 3; 1 weak cell (`low`); revisit threshold
+    assert '<div class="ev-open ev-open-revisit">' in body
     assert "ピークメモリ使用量が 64 MiB を超過した場合に再設計する。" in body
+    assert (
+        '<div class="ev-open ev-open-weak"><p class="ev-open-title">'
+        '<span>Weak ratings</span><span class="ev-open-count">1</span></p>'
+    ) in body
+    assert "実行速度: low" in body
+    assert (
+        '<div class="ev-open ev-open-unknowns"><p class="ev-open-title">'
+        '<span>Unknowns</span><span class="ev-open-count">3</span></p>'
+    ) in body
+    assert "1 cell rated ? in the comparison" in body
 
     # Weak cells on verdict (`?` and `low`) suppress uncritical audit notice.
+    assert '<figure class="ev-compare-figure" id="ev-cmp-1">' in body
     assert "ev-cell-weak" in body
     assert "ev-weak-badge" in body
     assert "ev-audit-notice" not in body
 
-    # All 3 ev-tree render forms present; one compact tree renders once in Lens 1 and once in Lens 5 Archive.
-    assert "ev-tree-flat" in body
-    assert "ev-tree-compact" in body
-    assert body.count('<svg class="ev-tree-svg"') == 2
+    # All 3 ev-tree render forms present, each rendered exactly once.
+    assert "ev-figure ev-tree-figure ev-tree-flat" in body
+    assert "ev-figure ev-tree-figure ev-tree-compact" in body
+    assert body.count('<svg class="ev-tree-svg"') == 1
     tree_title_ids = re.findall(r'<title id="(ev-tree-title-\d+)">Pipeline</title>', body)
-    assert len(tree_title_ids) == 2 and len(set(tree_title_ids)) == 2
+    assert len(tree_title_ids) == 1
     assert 'role="img"' in body
-    assert "ev-tree-large" in body
+    assert "ev-figure ev-tree-figure ev-tree-large" in body
     assert "ev-tree-ortho" in body
+
+    # Consequence ledger, section order, and related ADR table
+    assert "ev-ledger" in body
+    assert "ev-entry-gain" in body
+    assert "ev-entry-loss" in body
+    assert "ev-entry-unknown" in body
+    assert "ev-entry-revisit" in body
+    assert extract_section_classes(body) == [
+        "ev-section-decision",
+        "ev-section-consequences",
+        "ev-section-context",
+        "ev-section-status",
+        "ev-section-related",
+    ]
+    assert '<table class="ev-ref-table">' in body
+    assert '<tr id="ev-ref-000001"><th scope="row">000001</th><td>depends-on</td></tr>' in body
+    assert '<tr id="ev-ref-000003"><th scope="row">000003</th><td>depends-on</td></tr>' in body
+    assert '<a class="ev-adr-ref" href="#ev-ref-000001">000001</a>' in body
+    assert '<a class="ev-adr-ref" href="#ev-ref-000003">000003</a>' in body
+    assert "[[000001]]" not in body
+    assert "[[000003]]" not in body
 
 
 def test_english_unknowns_and_revisit_threshold_dual_host(
@@ -694,11 +763,25 @@ Keep both English and Japanese slot headings deterministic.
     )
     html = verify_html_security_contract(html_bytes, expand_all=False)
     body = extract_html_body(html)
-    assert "ev-unknowns-active" in body
-    assert '<span class="ev-count-badge">1</span>' in body
+    assert '<header class="ev-lineage ev-is-proposed">' in body
+    assert (
+        '<p class="ev-state"><strong class="ev-state-word">proposed</strong>'
+        '<span class="ev-state-note">Not binding yet</span></p>'
+    ) in body
+    assert (
+        '<div class="ev-open ev-open-unknowns"><p class="ev-open-title">'
+        '<span>Unknowns</span><span class="ev-open-count">1</span></p>'
+    ) in body
     assert "Memory peak on 500-section ADRs." in body
-    assert "ev-revisit-card" in body
+    assert '<div class="ev-open ev-open-revisit">' in body
     assert "Revisit if WASM binary exceeds 512 KiB." in body
+    assert "ev-entry-unknown" in body
+    assert "ev-entry-revisit" in body
+    assert extract_section_classes(body) == [
+        "ev-section-decision",
+        "ev-section-consequences",
+        "ev-section-context",
+    ]
 
 
 def test_uncritical_verdict_audit_notice_dual_host(
@@ -737,6 +820,11 @@ def test_uncritical_verdict_audit_notice_dual_host(
     empty_cons_body = extract_html_body(empty_cons_html)
     assert '<aside class="ev-audit-notice" role="note">' in empty_cons_body
     assert "ev-cell-weak" not in empty_cons_body
+    assert (
+        '<div class="ev-open ev-open-weak"><p class="ev-open-title">'
+        "<span>No tradeoffs recorded</span></p>"
+    ) in empty_cons_body
+    assert "Every criterion rates the recommended option highest" in empty_cons_body
 
     # 2. All-High verdict + populated Cons / Tradeoffs -> audit notice suppressed.
     filled_cons_html = verify_html_security_contract(
@@ -751,6 +839,7 @@ def test_uncritical_verdict_audit_notice_dual_host(
     filled_cons_body = extract_html_body(filled_cons_html)
     assert "ev-audit-notice" not in filled_cons_body
     assert "ev-cell-weak" not in filled_cons_body
+    assert "ev-open-weak" not in filled_cons_body
 
     # 3. Weak cell + empty Cons / Tradeoffs -> weak cell fires, audit notice suppressed.
     weak_html = verify_html_security_contract(
@@ -762,6 +851,12 @@ def test_uncritical_verdict_audit_notice_dual_host(
     weak_body = extract_html_body(weak_html)
     assert "ev-cell-weak" in weak_body
     assert "ev-audit-notice" not in weak_body
+    assert (
+        '<div class="ev-open ev-open-weak"><p class="ev-open-title">'
+        '<span>Weak ratings</span><span class="ev-open-count">1</span></p>'
+    ) in weak_body
+    assert "Speed: mid" in weak_body
+    assert "No tradeoffs recorded" not in weak_body
 
 
 def test_adversarial_xss_rawtext_and_url_schemes_dual_host(
@@ -804,8 +899,8 @@ def test_adversarial_xss_rawtext_and_url_schemes_dual_host(
         strict_raw_no_unsafe_tokens=True,
     )
     body = extract_html_body(html)
-    # 7 blocked links render in Lens 4 (Evidence & Context) and 7 in Lens 5 Archive.
-    assert body.count('<span class="ev-blocked-link">') == 14
+    # 7 blocked links render once in Context (no duplicated archive).
+    assert body.count('<span class="ev-blocked-link">') == 7
     assert '<span class="ev-blocked-link">x6</span>' in body
     assert '<span class="ev-blocked-link">x7</span>' in body
     assert "mailto:" not in body
@@ -998,8 +1093,31 @@ const ev = await loadErgoViz(wasmBytes);
 
 const r0 = ev.compile(adrText);
 const r1 = ev.compile(adrText, { expandAll: true });
+const r1Flags = ev.compile(adrText, { flags: 1 });
 const rBadUtf8 = ev.compileRawBytes(new Uint8Array([0xff, 0xfe, 0xfd]), 0);
 const rBadFlags = ev.compile(adrText, { flags: 2 });
+
+const expandDoc = [
+  "---",
+  "title: Expand details check",
+  "date: 2026-06-15",
+  "status: proposed",
+  "affected_components: [compiler]",
+  "---",
+  "## Status",
+  "Proposed",
+  "## Context",
+  "Context.",
+  "## Decision",
+  "### 1. First clause",
+  "Details one.",
+  "### 2. Second clause",
+  "Details two.",
+  "## Consequences",
+  "Done.",
+].join("\\n");
+const e0 = ev.compile(expandDoc);
+const e1 = ev.compile(expandDoc, { expandAll: true });
 
 // Repeated invocations must stay byte-identical without leaking or corrupting memory.
 let stable = true;
@@ -1014,8 +1132,10 @@ for (let i = 0; i < 15; i += 1) {
 console.log(JSON.stringify({
   r0_ok: r0.ok,
   r1_ok: r1.ok,
-  r0_has_open: r0.html.includes('<details class="ev-section" open>'),
-  r1_has_open: r1.html.includes('<details class="ev-section" open>'),
+  r1_matches_flags1: r1.html === r1Flags.html,
+  e0_has_index_more: e0.html.includes('<details class="ev-index-more">'),
+  e0_has_open: e0.html.includes('<details class="ev-index-more" open>'),
+  e1_has_open: e1.html.includes('<details class="ev-index-more" open>'),
   bad_utf8_code: rBadUtf8.diagnostics?.[0]?.code ?? null,
   bad_flags_code: rBadFlags.diagnostics?.[0]?.code ?? null,
   stable,
@@ -1040,8 +1160,10 @@ console.log(JSON.stringify({
     assert summary == {
         "r0_ok": True,
         "r1_ok": True,
-        "r0_has_open": False,
-        "r1_has_open": True,
+        "r1_matches_flags1": True,
+        "e0_has_index_more": True,
+        "e0_has_open": False,
+        "e1_has_open": True,
         "bad_utf8_code": "E_INVALID_UTF8",
         "bad_flags_code": "E_WASM_UNKNOWN_FLAGS",
         "stable": True,
@@ -1103,14 +1225,11 @@ def test_unknowns_placeholder_clear_and_table_nonzero_badge_dual_host(
         expand_all=False,
     )
     clear_body = extract_html_body(clear_html)
-    assert "ev-unknowns-clear" not in clear_body
-    assert "ev-unknowns-active" not in clear_body
     assert (
-        '<label class="ev-kpi ev-kpi-unknowns" for="ev-lens-3">'
-        '<span class="ev-kpi-value">0</span>'
-        '<span class="ev-kpi-label">Unknowns</span></label>'
+        '<div class="ev-open ev-open-unknowns ev-open-none">'
+        '<p class="ev-open-title"><span>No unknowns recorded</span></p></div>'
     ) in clear_body
-    assert "ev-kpi-alert" not in clear_body
+    assert "ev-open-count" not in clear_body
 
     table_doc = (
         "---\n"
@@ -1135,8 +1254,11 @@ def test_unknowns_placeholder_clear_and_table_nonzero_badge_dual_host(
         expand_all=False,
     )
     table_body = extract_html_body(table_html)
-    assert "ev-unknowns-active" in table_body
-    assert '<span class="ev-count-badge">2</span>' in table_body
+    assert (
+        '<div class="ev-open ev-open-unknowns"><p class="ev-open-title">'
+        '<span>Unknowns</span><span class="ev-open-count">2</span></p>'
+    ) in table_body
+    assert "ev-open-none" not in table_body
 
 
 def test_input_too_large_rejected_dual_host(
@@ -1448,34 +1570,58 @@ def test_synthetic_jp_4digit_corpus_dual_host(
     html = verify_html_security_contract(html_bytes, expand_all=(flags == 1))
     body = extract_html_body(html)
 
-    assert "ev-badge-status ev-status-accepted" in body
-    assert "Affected components" not in body
-    assert '<span class="ev-chip ev-chip-ref">[[0049]]</span>' in body
-    assert '<span class="ev-adr-ref">[[0049]]</span>' in body
+    assert '<header class="ev-lineage ev-is-accepted">' in body
+    assert (
+        '<p class="ev-state"><strong class="ev-state-word">accepted</strong>'
+        '<span class="ev-state-note">Binding</span></p>'
+    ) in body
+    assert '<span class="ev-id">ADR-0050</span>' in body
+    assert "ev-components" not in body
+    assert '<a class="ev-edge-id" href="#ev-ref-0049">0049</a>' in body
+    assert '<a class="ev-adr-ref" href="#ev-ref-0049">0049</a>' in body
+    assert "[[0049]]" not in body
+
+    assert extract_section_classes(body) == [
+        "ev-section-decision",
+        "ev-section-alternatives",
+        "ev-section-consequences",
+        "ev-section-context",
+        "ev-section-evidence",
+        "ev-section-related",
+    ]
     for heading in (
-        "コンテキスト",
         "決定",
-        "根拠",
         "代替案と棄却理由",
         "帰結",
+        "コンテキスト",
+        "根拠",
         "関連ADR",
     ):
-        assert f'<span class="ev-section-heading">{heading}</span>' in body
+        assert f">{heading}</h2>" in body
+
+    assert '<table class="ev-ref-table">' in body
+    assert (
+        '<tr id="ev-ref-0049"><th scope="row">0049</th><td>depends-on</td><td>基礎スキーマ方針</td></tr>'
+    ) in body
 
     # Verify ev-compare and ev-tree blocks inside `## 決定`.
-    assert "ev-compare" in body
+    assert '<figure class="ev-compare-figure" id="ev-cmp-1">' in body
     assert "スキーマ注入" in body
-    assert "ev-tree-compact" in body
-    assert '<svg class="ev-tree-svg"' in body
+    assert "ev-figure ev-tree-figure ev-tree-compact" in body
+    assert body.count('<svg class="ev-tree-svg"') == 1
 
     # Verify Plane 2 unknown extraction works on Japanese Consequences (`## 帰結`).
     # 1 explicit unknown bullet + 1 `?` rating cell in ev-compare = 2.
-    assert "ev-unknowns-active" in body
-    assert '<span class="ev-count-badge">2</span>' in body
+    assert (
+        '<div class="ev-open ev-open-unknowns"><p class="ev-open-title">'
+        '<span>Unknowns</span><span class="ev-open-count">2</span></p>'
+    ) in body
     assert "1000件規模の多言語コーパスでの一括変換時間。" in body
-    assert "1 unknown rating cell (?) in decision matrices." in body
-    assert "ev-revisit-card" in body
+    assert "1 cell rated ? in the comparison" in body
+    assert '<div class="ev-open ev-open-revisit">' in body
     assert "設定パーサが許容メモリ上限を超過した場合に見直す。" in body
+    assert "ev-entry-unknown" in body
+    assert "ev-entry-revisit" in body
 
 
 def test_custom_status_values_xss_and_class_safety_dual_host(
@@ -1518,7 +1664,9 @@ def test_custom_status_values_xss_and_class_safety_dual_host(
         html_bytes, expand_all=False, strict_raw_no_unsafe_tokens=True
     )
     body = extract_html_body(html)
-    assert '<span class="ev-badge-status ev-status-custom">' in body
+    assert '<header class="ev-lineage ev-is-other">' in body
+    assert '<strong class="ev-state-word">' in body
+    assert "ev-state-note" not in body
     assert (
         "x&quot; onclick=&quot;alert(1)&quot;&gt;&lt;script&gt;evil()&lt;/script&gt;"
         in body
@@ -1549,9 +1697,12 @@ def test_custom_status_values_xss_and_class_safety_dual_host(
         ),
         expand_all=False,
     )
-    assert '<span class="ev-badge-status ev-status-custom">draft</span>' in extract_html_body(
-        draft_html
-    )
+    draft_body = extract_html_body(draft_html)
+    assert '<header class="ev-lineage ev-is-proposed">' in draft_body
+    assert (
+        '<p class="ev-state"><strong class="ev-state-word">draft</strong>'
+        '<span class="ev-state-note">Not binding yet</span></p>'
+    ) in draft_body
 
 
 SCHEMA_PLANE1_ERROR_CASES = [
@@ -1907,12 +2058,20 @@ def _wrap_profile_a_decision(decision_body: str, title: str = "ADR-000009 Plane 
 
 
 def test_security_audit_parser_rejects_duplicate_ids_and_form() -> None:
-    assert "form" in FORBIDDEN_ELEMENTS
+    assert {"form", "input", "label"}.issubset(FORBIDDEN_ELEMENTS)
     dup_parser = _SecurityHtmlAuditParser()
-    dup_parser.feed('<div id="dup-1"></div><span id="dup-1"></span><form></form>')
+    dup_parser.feed(
+        '<div id="dup-1"></div><span id="dup-1"></span>'
+        "<form></form><input><label></label>"
+        '<a href="#missing">bad</a>'
+        '<a class="ev-link ev-link-fragment" href="#decision">ok</a>'
+    )
     dup_parser.close()
     assert any("Duplicate HTML id attribute 'dup-1'" in v for v in dup_parser.violations)
     assert any("Forbidden HTML/SVG element <form>" in v for v in dup_parser.violations)
+    assert any("Forbidden HTML/SVG element <input>" in v for v in dup_parser.violations)
+    assert any("Forbidden HTML/SVG element <label>" in v for v in dup_parser.violations)
+    assert find_unresolved_compiler_fragments(dup_parser) == ["#missing"]
 
 
 @pytest.mark.parametrize("flags", [0, 1])
@@ -2078,46 +2237,91 @@ children:
     assert html.startswith('<!DOCTYPE html><html lang="en">')
     body = extract_html_body(html)
 
-    if flags == 1:
-        assert '<div class="ev-console ev-console-expanded">' in body
-        assert '<details class="ev-conseq-full" open>' in body
-        assert body.count('<details class="ev-section" open>') == 4
-    else:
-        assert '<div class="ev-console">' in body
-        assert "ev-console-expanded" not in body
-        assert '<details class="ev-conseq-full">' in body
-        assert body.count('<details class="ev-section">') == 4
+    # Single-column page skeleton and lineage header (no 5-lens console or telemetry chrome).
+    assert '<div class="ev-page">' in body
+    assert '<header class="ev-lineage ev-is-accepted">' in body
+    assert (
+        '<p class="ev-state"><strong class="ev-state-word">accepted</strong>'
+        '<span class="ev-state-note">Binding</span></p>'
+    ) in body
+    assert '<h1 class="ev-title ev-title-l">Full 5-Lens Review Console Showcase</h1>' in body
+    assert '<p class="ev-choice">Recommended: <a href="#ev-cmp-1">Pure-CSS Lenses</a></p>' in body
+    assert '<span class="ev-id">ADR-000099</span>' in body
+    assert '<span class="ev-components">compiler, docs</span>' in body
+    assert '<div class="ev-edge ev-edge-supersedes">' in body
+    assert '<a class="ev-edge-id" href="#ev-ref-000002">000002</a>' in body
+    assert '<div class="ev-edge ev-edge-depends">' in body
+    assert '<a class="ev-edge-id" href="#ev-ref-000003">000003</a>' in body
+    assert '<a class="ev-edge-id" href="#ev-ref-000006">000006</a>' in body
+    assert '<nav class="ev-index" aria-label="Sections">' in body
+    assert '<footer class="ev-foot">Tags: console, wasm</footer>' in body
 
-    # All 5 lenses active (inputs, tabs, and panels), with Lens 1 selected by default.
-    assert 'id="ev-lens-1" name="ev-lens" class="ev-lens-input" checked>' in body
-    for lens_num in range(1, 6):
-        assert f'id="ev-lens-{lens_num}"' in body
-        assert f'id="ev-tab-{lens_num}"' in body
-        assert f'id="ev-panel-{lens_num}"' in body
+    for removed_marker in (
+        "ev-lens",
+        "ev-kpi",
+        "ev-console",
+        "ev-telemetry",
+        "ev-badge-status",
+        "ev-chip",
+        "ev-flow-svg",
+        "ev-metrics-svg",
+        "ev-dep-svg",
+        "ev-quad",
+        "ev-spotlight",
+        "ev-archive-heading",
+        "ev-conseq-full",
+    ):
+        assert removed_marker not in body
 
-    # Header telemetry reflects all typed blocks and unique refs (000002, 000003, 000006, 000008 = 4).
-    assert "Unknowns: <strong>2</strong>" in body
-    assert "Refs: <strong>4</strong>" in body
-    assert "Compares: <strong>1</strong>" in body
-    assert "Flows: <strong>1</strong>" in body
-    assert "Metrics: <strong>1</strong>" in body
+    # Open items column (ev-out): revisit, no non-unknown weak ratings, 2 unknowns.
+    assert '<div class="ev-open ev-open-revisit">' in body
+    assert "Revisit if compressed WASM artifact exceeds 512 KiB." in body
+    assert "ev-open-weak" not in body
+    assert (
+        '<div class="ev-open ev-open-unknowns"><p class="ev-open-title">'
+        '<span>Unknowns</span><span class="ev-open-count">2</span></p>'
+    ) in body
+    assert "Long-term print pagination across 50-row matrices." in body
+    assert "1 cell rated ? in the comparison" in body
 
-    # Typed diagrams in semantic lenses + archive (each with unique SVG IDs audited above).
-    assert "ev-compare-table" in body
-    assert body.count('<svg class="ev-tree-svg"') == 2
-    assert body.count('<svg class="ev-flow-svg"') == 2
-    assert "ev-flow-lanes" in body
-    assert "ev-flow-zones" in body
-    assert "ev-flow-zone-reversible" in body
-    assert "ev-flow-zone-gate" in body
-    assert "ev-flow-zone-irreversible" in body
-    assert "ev-flow-box-gate" in body
-    assert body.count('<svg class="ev-metrics-svg ev-metrics-breakdown-svg"') == 2
-    assert body.count('<svg class="ev-metrics-svg ev-metrics-bars-svg"') == 2
-    assert "ev-metric-bar-range" in body
-    assert "ev-metric-threshold-clamped" in body
-    assert "ev-metric-break" in body
-    assert "limit -&gt;" in body
+    # Typed blocks render in place once.
+    assert '<figure class="ev-compare-figure" id="ev-cmp-1">' in body
+    assert body.count('class="ev-compare-table"') == 1
+    assert "ev-figure ev-tree-figure ev-tree-compact" in body
+    assert body.count('<svg class="ev-tree-svg"') == 1
+
+    # ev-flow renders as semantic track list with zones, lanes, and non-trivial edges.
+    assert '<figure class="ev-figure ev-flow-figure">' in body
+    assert '<ol class="ev-track ev-track-row ev-track-4">' in body
+    assert '<li class="ev-stage ev-stage-reversible ev-stage-kind-start">' in body
+    assert '<li class="ev-stage ev-stage-reversible ev-stage-kind-step">' in body
+    assert '<li class="ev-stage ev-stage-gate ev-stage-kind-gate">' in body
+    assert '<li class="ev-stage ev-stage-irreversible ev-stage-kind-end">' in body
+    assert '<p class="ev-stage-zone">Reversible</p>' in body
+    assert '<p class="ev-stage-zone">Gate</p>' in body
+    assert '<p class="ev-stage-zone">Irreversible</p>' in body
+    assert '<p class="ev-stage-note">SHA-256 lock</p>' in body
+    assert '<p class="ev-stage-lane">Dual Host</p>' in body
+    assert '<p class="ev-stage-lane">WASM Core</p>' in body
+    assert '<p class="ev-stage-next">Next: Parity Check (compile)</p>' in body
+    assert '<p class="ev-stage-next">Next: Retire Legacy (sign-off)</p>' in body
+
+    # ev-metrics renders as HTML tables + geometric SVG stack/bars and limit note.
+    assert '<figure class="ev-figure ev-metrics-figure">' in body
+    assert (
+        '<figcaption class="ev-figure-caption">End-to-End Compile Latency '
+        '<span class="ev-figure-unit">(ms)</span></figcaption>'
+    ) in body
+    assert body.count('<svg class="ev-metric-stack"') == 1
+    assert "120.5 ms" in body
+    assert "85.25 ms" in body
+    assert "250.25 ms" in body
+    assert body.count('<table class="ev-metric-table ev-metric-bars">') == 1
+    assert '<svg class="ev-metric-bar"' in body
+    assert "240–456 ms" in body
+    assert '<span class="ev-metric-note">Warm cache</span>' in body
+    assert "ev-metric-threshold" not in body
+    assert '<p class="ev-metric-limit">Limit: Upper Bound, 10000 ms (beyond this scale)</p>' in body
 
     # Nested GFM pipe table rendered inside a list item.
     assert re.search(
@@ -2126,19 +2330,31 @@ children:
     )
     assert "| --- |" not in body
 
-    # Auto-generated dependency graph SVG with supersedes > depends-on > ref priority.
-    assert body.count('<svg class="ev-dep-svg"') == 1
-    assert "supersedes (1)" in body
-    assert "depends-on (2)" in body
-    assert "references (1)" in body
+    # Consequence ledger entries and section order.
+    assert '<div class="ev-ledger">' in body
+    assert "ev-entry-gain" in body
+    assert "ev-entry-loss" in body
+    assert "ev-entry-risk" in body
+    assert "ev-entry-unknown" in body
+    assert "ev-entry-revisit" in body
+    assert extract_section_classes(body) == [
+        "ev-section-decision",
+        "ev-section-consequences",
+        "ev-section-context",
+        "ev-section-status",
+        "ev-section-related",
+    ]
 
-    # 4-quadrant tradeoff board and pure-CSS unknowns spotlight toggle.
-    assert 'id="ev-spotlight-unknowns"' in body
-    assert "ev-quad-gains" in body
-    assert "ev-quad-losses" in body
-    assert "ev-quad-risks" in body
-    assert "ev-quad-unknowns" in body
-    assert "ev-revisit-card" in body
+    # Generated Related ADRs table with Supersedes > DependsOn > Mentioned priority.
+    assert '<h2 class="ev-section-title" id="ev-related">Related ADRs</h2>' in body
+    assert '<table class="ev-ref-table">' in body
+    assert '<tr id="ev-ref-000002"><th scope="row">000002</th><td>supersedes</td></tr>' in body
+    assert '<tr id="ev-ref-000003"><th scope="row">000003</th><td>depends-on</td></tr>' in body
+    assert '<tr id="ev-ref-000006"><th scope="row">000006</th><td>depends-on</td></tr>' in body
+    assert '<tr id="ev-ref-000008"><th scope="row">000008</th><td>mentioned</td></tr>' in body
+    for ref_id in ("000002", "000003", "000006", "000008"):
+        assert f'<a class="ev-adr-ref" href="#ev-ref-{ref_id}">{ref_id}</a>' in body
+        assert f"[[{ref_id}]]" not in body
 
 
 @pytest.mark.parametrize("flags", [0, 1])
@@ -2225,50 +2441,70 @@ supersedes:
 
     # Deduplicated bold-lead unknowns: inline "巨大コーパスでのメモリ上限。" across 3 places + nested duplicate -> 1,
     # plus nested "印刷プレビューでの長大表改ページ。" -> total 2. Non-allowlisted "懸念点：" MUST NOT be counted.
-    assert "ev-unknowns-active" in body
-    assert '<span class="ev-count-badge">2</span>' in body
-    assert "Unknowns: <strong>2</strong>" in body
-    unknowns_card_match = re.search(
-        r'ev-unknowns-active">(.*?)ev-revisit-card', body, flags=re.DOTALL
-    )
-    assert unknowns_card_match is not None
-    unknowns_card_html = unknowns_card_match.group(1)
-    assert "巨大コーパスでのメモリ上限。" in unknowns_card_html
-    assert "印刷プレビューでの長大表改ページ。" in unknowns_card_html
-    assert "許可リスト外の太字リードは未確認件数に含めない。" not in unknowns_card_html
-
-    # 4-quadrant bold-lead slot routing.
-    gains_match = re.search(r"ev-quad-gains(.*?)ev-quad-losses", body, flags=re.DOTALL)
-    losses_match = re.search(r"ev-quad-losses(.*?)ev-quad-risks", body, flags=re.DOTALL)
-    risks_match = re.search(r"ev-quad-risks(.*?)ev-quad-unknowns", body, flags=re.DOTALL)
-    assert gains_match and "決定論的な 4 象限トレードオフ可視化。" in gains_match.group(1)
+    assert '<header class="ev-lineage ev-is-accepted">' in body
     assert (
-        losses_match
-        and "許可リスト外の語彙は原文アーカイブのみで閲覧する。" in losses_match.group(1)
+        '<p class="ev-state"><strong class="ev-state-word">accepted</strong>'
+        '<span class="ev-state-note">Binding</span></p>'
+    ) in body
+    assert '<span class="ev-id">ADR-0051</span>' in body
+    assert (
+        '<div class="ev-open ev-open-unknowns"><p class="ev-open-title">'
+        '<span>Unknowns</span><span class="ev-open-count">2</span></p>'
+    ) in body
+    out_match = re.search(r'<div class="ev-out">(.*?)</header>', body, flags=re.DOTALL)
+    assert out_match is not None
+    out_html = out_match.group(1)
+    assert "巨大コーパスでのメモリ上限。" in out_html
+    assert "印刷プレビューでの長大表改ページ。" in out_html
+    assert "許可リスト外の太字リードは未確認件数に含めない。" not in out_html
+    assert '<div class="ev-open ev-open-revisit">' in out_html
+    assert "1000 件規模コーパスでの一括変換時間を計測する。" in out_html
+
+    # Consequence ledger entries and section order.
+    assert extract_section_classes(body) == [
+        "ev-section-decision",
+        "ev-section-alternatives",
+        "ev-section-consequences",
+        "ev-section-context",
+        "ev-section-evidence",
+        "ev-section-related",
+    ]
+    assert '<div class="ev-ledger">' in body
+    gain_match = re.search(r'ev-entry-gain"(.*?)ev-entry-loss"', body, flags=re.DOTALL)
+    loss_match = re.search(r'ev-entry-loss"(.*?)ev-entry-risk"', body, flags=re.DOTALL)
+    risk_match = re.search(r'ev-entry-risk"(.*?)ev-entry-unknown"', body, flags=re.DOTALL)
+    assert gain_match and "決定論的な 4 象限トレードオフ可視化。" in gain_match.group(1)
+    assert (
+        loss_match
+        and "許可リスト外の語彙は原文アーカイブのみで閲覧する。" in loss_match.group(1)
     )
     assert (
-        risks_match
-        and "新しい日本語見出し語彙の追加には ADR 更新が必要。" in risks_match.group(1)
+        risk_match
+        and "新しい日本語見出し語彙の追加には ADR 更新が必要。" in risk_match.group(1)
     )
-    assert "ev-revisit-card" in body
-    assert "ev-quad-gates" in body
-    assert "1000 件規模コーパスでの一括変換時間を計測する。" in body
+    assert "ev-entry-revisit" in body
 
-    # Pure-CSS spotlight toggle and 2-column bold-lead list rendering.
-    assert '<input type="checkbox" id="ev-spotlight-unknowns"' in body
-    assert '<label for="ev-spotlight-unknowns"' in body
+    # Context/Evidence bold-lead lists keep 2-column layout; no <input>/<label> spotlight toggle.
+    assert "ev-spotlight-unknowns" not in body
+    assert "ev-quad" not in body
     assert '<ul class="ev-list ev-lead-list">' in body
     assert "ev-lead-key" in body
     assert "ev-lead-val" in body
 
-    # Auto-generated dependency graph SVG (0012 supersedes, 0049 depends-on, 0050 ref).
-    assert body.count('<svg class="ev-dep-svg"') == 1
-    assert "[[0012]]" in body
-    assert "[[0049]]" in body
-    assert "[[0050]]" in body
-    assert "supersedes (1)" in body
-    assert "depends-on (1)" in body
-    assert "references (1)" in body
+    # Related ADRs table (0012 supersedes, 0049 depends-on, 0050 mentioned) and linked refs.
+    assert '<table class="ev-ref-table">' in body
+    assert (
+        '<tr id="ev-ref-0012"><th scope="row">0012</th><td>supersedes</td><td>旧レイアウト方針</td></tr>'
+    ) in body
+    assert (
+        '<tr id="ev-ref-0049"><th scope="row">0049</th><td>depends-on</td><td>基礎スキーマ方針</td></tr>'
+    ) in body
+    assert (
+        '<tr id="ev-ref-0050"><th scope="row">0050</th><td>mentioned</td><td>補助検証記録</td></tr>'
+    ) in body
+    for ref_id in ("0012", "0049", "0050"):
+        assert f'<a class="ev-adr-ref" href="#ev-ref-{ref_id}">{ref_id}</a>' in body
+        assert f"[[{ref_id}]]" not in body
 
 
 def test_adr9_empty_optional_lens_omission_dual_host(
@@ -2293,15 +2529,24 @@ def test_adr9_empty_optional_lens_omission_dual_host(
     html = verify_html_security_contract(html_bytes, expand_all=False)
     body = extract_html_body(html)
 
-    assert 'id="ev-lens-1"' in body
-    assert 'id="ev-lens-2"' not in body
-    assert 'id="ev-tab-2"' not in body
-    assert 'id="ev-panel-2"' not in body
-    assert 'id="ev-lens-3"' in body
-    assert 'id="ev-lens-4"' in body
-    assert 'id="ev-lens-5"' in body
+    assert "ev-lens" not in body
+    assert '<div class="ev-in">' not in body
+    assert '<p class="ev-choice">' not in body
+    assert '<footer class="ev-foot">' not in body
+    assert (
+        '<div class="ev-open ev-open-unknowns ev-open-none">'
+        '<p class="ev-open-title"><span>No unknowns recorded</span></p></div>'
+    ) in body
+    assert "ev-open-revisit" not in body
+    assert "ev-open-weak" not in body
+    assert extract_section_classes(body) == [
+        "ev-section-decision",
+        "ev-section-consequences",
+        "ev-section-context",
+        "ev-section-status",
+    ]
 
-    # Custom schema with only Status + Decision omits lenses 2, 3, and 4.
+    # Custom schema with only Status + Decision omits optional chrome and unauthored sections.
     two_sec_cfg = (
         "preset: adr\n"
         "id_width: 4\n"
@@ -2312,7 +2557,7 @@ def test_adr9_empty_optional_lens_omission_dual_host(
     ).encode("utf-8")
     two_sec_adr = (
         "---\n"
-        "title: Only overview and archive lenses\n"
+        "title: Only status and decision sections\n"
         "date: 2026-06-15\n"
         "status: accepted\n"
         "---\n"
@@ -2332,33 +2577,42 @@ def test_adr9_empty_optional_lens_omission_dual_host(
         expand_all=False,
     )
     two_sec_body = extract_html_body(two_sec_html)
-    assert 'id="ev-lens-1"' in two_sec_body
-    assert 'id="ev-lens-2"' not in two_sec_body
-    assert 'id="ev-lens-3"' not in two_sec_body
-    assert 'id="ev-lens-4"' not in two_sec_body
-    assert 'id="ev-lens-5"' in two_sec_body
+    assert "ev-lens" not in two_sec_body
+    assert '<div class="ev-in">' not in two_sec_body
+    assert '<footer class="ev-foot">' not in two_sec_body
+    assert (
+        '<div class="ev-open ev-open-unknowns ev-open-none">'
+        '<p class="ev-open-title"><span>No unknowns recorded</span></p></div>'
+    ) in two_sec_body
+    assert extract_section_classes(two_sec_body) == [
+        "ev-section-decision",
+        "ev-section-status",
+    ]
 
 
 def test_adr9_flow_and_dep_graph_html_fallbacks_dual_host(
     toolchain: dict[str, str], wasm_binary: Path
 ) -> None:
-    # 1. > 12 steps (13 steps) forces HTML stage-grid fallback (.ev-flow-fallback).
+    # 1. 7+ steps (13 steps) uses plain <ol class="ev-track"> without ev-track-row or SVG.
     steps_13 = "\n".join(
         f"  - id: s{i}\n    label: Step {i}" for i in range(1, 14)
     )
     many_steps_doc = _wrap_profile_a_decision(
         f"```ev-flow\ntitle: Thirteen Step Flow\nsteps:\n{steps_13}\n```",
-        title="Oversized step count flow fallback",
+        title="Oversized step count flow track",
     ).encode("utf-8")
     many_steps_html = verify_html_security_contract(
         compile_dual_host(toolchain, wasm_binary, many_steps_doc, flags=0, expected_exit=0),
         expand_all=False,
     )
     many_steps_body = extract_html_body(many_steps_html)
-    assert '<ol class="ev-flow-fallback">' in many_steps_body
-    assert '<svg class="ev-flow-svg"' not in many_steps_body
+    assert '<ol class="ev-track">' in many_steps_body
+    assert "ev-track-row" not in many_steps_body
+    assert "ev-flow-svg" not in many_steps_body
+    assert "ev-flow-fallback" not in many_steps_body
+    assert many_steps_body.count('<li class="ev-stage ') == 13
 
-    # 2. Label exceeding 40 UAX #11 units forces HTML fallback.
+    # 2. Long label (>40 UAX #11 units) with 2 steps still uses the single ev-track-row form.
     long_label_doc = _wrap_profile_a_decision(
         "```ev-flow\n"
         "title: Long Label Flow\n"
@@ -2368,21 +2622,26 @@ def test_adr9_flow_and_dep_graph_html_fallbacks_dual_host(
         "  - id: b\n"
         "    label: Finish\n"
         "```",
-        title="Long label flow fallback",
+        title="Long label flow track",
     ).encode("utf-8")
     long_label_html = verify_html_security_contract(
         compile_dual_host(toolchain, wasm_binary, long_label_doc, flags=0, expected_exit=0),
         expand_all=False,
     )
     long_label_body = extract_html_body(long_label_html)
-    assert '<ol class="ev-flow-fallback">' in long_label_body
-    assert '<svg class="ev-flow-svg"' not in long_label_body
+    assert '<ol class="ev-track ev-track-row ev-track-2">' in long_label_body
+    assert (
+        '<p class="ev-stage-label">'
+        "This step label deliberately exceeds forty display width units</p>"
+    ) in long_label_body
+    assert "ev-flow-svg" not in long_label_body
+    assert "ev-flow-fallback" not in long_label_body
 
-    # 3. > 24 unique ADR refs (25 refs) forces HTML dependency ledger fallback (.ev-dep-fallback).
+    # 3. 25 unique ADR refs render in generated Related ADRs table (ev-ref-table) with no SVG.
     refs_25 = " ".join(f"[[{i:06d}]]" for i in range(1, 26))
     many_refs_doc = (
         "---\n"
-        "title: Dependency ledger fallback over 24 refs\n"
+        "title: Related ADR table over 24 refs\n"
         "date: 2026-06-15\n"
         "status: proposed\n"
         "affected_components: [compiler]\n"
@@ -2391,17 +2650,21 @@ def test_adr9_flow_and_dep_graph_html_fallbacks_dual_host(
         "---\n"
         "## Status\nProposed.\n"
         f"## Context\nReferences: {refs_25}.\n"
-        "## Decision\nRender grouped HTML ledger when unique references exceed 24.\n"
-        "## Consequences\nKeeps SVG legible.\n"
+        "## Decision\nRender grouped Related ADRs table for all referenced ADRs.\n"
+        "## Consequences\nKeeps references navigable.\n"
     ).encode("utf-8")
     many_refs_html = verify_html_security_contract(
         compile_dual_host(toolchain, wasm_binary, many_refs_doc, flags=0, expected_exit=0),
         expand_all=False,
     )
     many_refs_body = extract_html_body(many_refs_html)
-    assert '<div class="ev-dep-fallback">' in many_refs_body
-    assert "Related ADR Dependency Ledger (25 references)" in many_refs_body
-    assert '<svg class="ev-dep-svg"' not in many_refs_body
+    assert '<h2 class="ev-section-title" id="ev-related">Related ADRs</h2>' in many_refs_body
+    assert '<table class="ev-ref-table">' in many_refs_body
+    assert '<tr id="ev-ref-000001"><th scope="row">000001</th><td>supersedes</td></tr>' in many_refs_body
+    assert '<tr id="ev-ref-000002"><th scope="row">000002</th><td>depends-on</td></tr>' in many_refs_body
+    assert '<tr id="ev-ref-000025"><th scope="row">000025</th><td>mentioned</td></tr>' in many_refs_body
+    assert "ev-dep-svg" not in many_refs_body
+    assert "ev-dep-fallback" not in many_refs_body
 
 
 def test_adr9_flow_and_metrics_xss_escaping_dual_host(
@@ -2480,11 +2743,14 @@ def test_adr9_flow_and_metrics_xss_escaping_dual_host(
     )
     body = extract_html_body(html)
 
-    # Confirm both compact SVG and HTML fallback paths executed for ev-flow alongside ev-metrics SVGs.
-    assert body.count('<svg class="ev-flow-svg"') == 2
-    assert '<ol class="ev-flow-fallback">' in body
-    assert body.count('<svg class="ev-metrics-svg ev-metrics-breakdown-svg"') == 2
-    assert body.count('<svg class="ev-metrics-svg ev-metrics-bars-svg"') == 2
+    # Confirm both ev-flow blocks render as ev-track lists alongside ev-metrics stack/bars.
+    assert body.count('<ol class="ev-track ev-track-row ev-track-2">') == 2
+    assert "ev-flow-svg" not in body
+    assert "ev-flow-fallback" not in body
+    assert body.count('<svg class="ev-metric-stack"') == 1
+    assert body.count('<table class="ev-metric-table ev-metric-bars">') == 1
+    assert body.count('<p class="ev-metric-limit">') == 1
+    assert "ev-metrics-svg" not in body
 
     # Confirm literal escaping of script breakout and quote/attribute injection payloads.
     for tag_id in ("m1", "m3", "m5", "m7", "f1", "f3", "f6", "fb1", "fb2"):
@@ -2664,7 +2930,6 @@ def test_light_only_color_contract_dual_host(
     for token in (
         "#0d2621",
         "#13352e",
-        "#eef2f0",
         "#f5f8f6",
         "#d4ded9",
         "#42544f",
@@ -2673,9 +2938,29 @@ def test_light_only_color_contract_dual_host(
         "#b45309",
         "#fef7e8",
         "#be123c",
-        "#fdf2f4",
         "#5b6f68",
     ):
         assert token in css, f"Missing expected palette token: {token}"
+    allowed = {
+        "#0d2621",
+        "#13352e",
+        "#f2f7f5",
+        "#adc5bc",
+        "#5eead4",
+        "#ffffff",
+        "#f5f8f6",
+        "#d4ded9",
+        "#8fa39b",
+        "#111c19",
+        "#42544f",
+        "#0f766e",
+        "#eef8f5",
+        "#b45309",
+        "#fef7e8",
+        "#be123c",
+        "#5b6f68",
+        "#000000",
+    }
+    assert set(re.findall(r"#[0-9a-f]{6}\b", css)) <= allowed
     for removed in ("#166534", "#cfd8d5", "#f0fdfa", "#fffbeb", "#fff1f2", "#475854"):
         assert removed not in css, f"Unexpected legacy token still present: {removed}"

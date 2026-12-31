@@ -277,164 +277,74 @@ test "verdict_of handles form (e) marker at start of rest" {
 }
 
 ///|
-test "is_code_citation accepts valid citations and rejects invalid forms" {
+test "verdict_of recognizes reason-prefix form and keeps rest unchanged" {
+  let lead_a = [txt("案 A")]
+  let rest_a = [txt("却下。維持コストが高い")]
   assert_eq(
-    @outline.is_code_citation("core/node/config.go:69-87,173-281"),
-    true,
+    @outline.verdict_of(lead_a, rest_a),
+    (@outline.Verdict::Rejected, lead_a, rest_a),
   )
-  assert_eq(@outline.is_code_citation("pkg/a.go:35"), true)
-  assert_eq(@outline.is_code_citation("a.go:1"), true)
-  assert_eq(@outline.is_code_citation("dir/Makefile:12-20"), true)
-  assert_eq(@outline.is_code_citation("src/x.mbt:1,2,3-5"), true)
 
-  assert_eq(@outline.is_code_citation(":35"), false)
-  assert_eq(@outline.is_code_citation("a.go"), false)
-  assert_eq(@outline.is_code_citation("a b.go:3"), false)
-  assert_eq(@outline.is_code_citation("foo:bar"), false)
-  assert_eq(@outline.is_code_citation("foo:35"), false)
-  assert_eq(@outline.is_code_citation("a.go:"), false)
-  assert_eq(@outline.is_code_citation("a.go:10-"), false)
-  assert_eq(@outline.is_code_citation("a.go:10,"), false)
-  assert_eq(@outline.is_code_citation("a.go:10--20"), false)
-  assert_eq(@outline.is_code_citation(""), false)
-}
+  let lead_b = [txt("Option B")]
+  let rest_b = [txt("Rejected. Too complex to maintain")]
+  assert_eq(
+    @outline.verdict_of(lead_b, rest_b),
+    (@outline.Verdict::Rejected, lead_b, rest_b),
+  )
 
-///|
-test "citation_counts recursively counts code citations and links across blocks" {
-  let blocks : Array[@ir.Block] = [
-    @ir.Block::Paragraph([
-      code_inl("pkg/a.go:10"),
-      txt(" and "),
-      code_inl("not_a_citation"),
-      txt(" and "),
-      link_inl("Spec", "https://example.com/spec"),
-    ]),
-    @ir.Block::BulletList([
-      li(
-        [
-          @ir.Inline::Link(
-            text=[code_inl("src/b.mbt:4-9")],
-            url="https://example.com/b",
-          ),
-        ],
-        children=[
-          @ir.Block::OrderedList([li([strong([code_inl("dir/c.rs:1,5")])])]),
-        ],
-      ),
-    ]),
-    @ir.Block::Table(headers=[[code_inl("tbl/h.go:1")]], rows=[
-      [[link_inl("Row", "https://example.com/r")]],
-    ]),
-    @ir.Block::CodeBlock(lang="go", code="pkg/ignored.go:1"),
-  ]
-  assert_eq(@outline.citation_counts(blocks), (4, 3))
-}
+  let lead_c = [txt("案 C")]
+  let rest_c = [txt("採用：既存構造を活用する")]
+  assert_eq(
+    @outline.verdict_of(lead_c, rest_c),
+    (@outline.Verdict::Adopted, lead_c, rest_c),
+  )
 
-///|
-test "decision_items uses H3 headings when >= 2 H3s exist" {
-  let blocks : Array[@ir.Block] = [
-    @ir.Block::Paragraph([txt("Intro "), adr_ref("000099")]),
-    h3("1. First Decision"),
-    @ir.Block::BulletList([
-      li([txt("See "), adr_ref("000001"), txt(" and "), code_inl("a")], children=[
-        @ir.Block::BulletList([
-          li([adr_ref("000002"), txt(" dup "), adr_ref("000001")]),
-        ]),
-      ]),
-      li([code_inl("b")]),
-    ]),
-    h4("Sub-detail"),
-    @ir.Block::CodeBlock(lang="text", code="hello"),
-    h3("2. Second Decision"),
-    @ir.Block::Paragraph([adr_ref("000003")]),
-    h2("Stop boundary"),
-    @ir.Block::Paragraph([adr_ref("000004"), code_inl("outside")]),
-  ]
-  assert_eq(@outline.decision_items(blocks), [
-    {
-      anchor: @outline.AnchorRef::Heading(1),
-      title: "1. First Decision",
-      item_count: 3,
-      refs: ["000001", "000002"],
-      code_count: 3,
-    },
-    {
-      anchor: @outline.AnchorRef::Heading(2),
-      title: "2. Second Decision",
-      item_count: 0,
-      refs: ["000003"],
-      code_count: 0,
-    },
-  ])
-}
+  let lead_d = [txt("案 D")]
+  let rest_d = [txt("不採用．別案を優先する")]
+  assert_eq(
+    @outline.verdict_of(lead_d, rest_d),
+    (@outline.Verdict::Rejected, lead_d, rest_d),
+  )
 
-///|
-test "decision_items falls back to first majority bold-lead list with >= 2 items" {
-  let blocks : Array[@ir.Block] = [
-    h3("Only One H3"),
-    @ir.Block::BulletList([
-      li([txt("Plain bullet 1")]),
-      li([txt("Plain bullet 2")]),
-    ]),
-    @ir.Block::OrderedList([
-      li(
-        [
-          strong([txt("項目 A：")]),
-          adr_ref("000006"),
-          txt(" "),
-          code_inl("csp"),
-        ],
-        children=[
-          @ir.Block::BulletList([
-            li([txt("Sub 1 "), adr_ref("000009")]),
-            li([txt("Sub 2 "), adr_ref("000006")]),
-          ]),
-        ],
-      ),
-      li([strong([txt("項目 B")]), txt("：説明のみ")]),
-      li([txt("非太字項目 "), code_inl("x")]),
-    ]),
-  ]
-  assert_eq(@outline.decision_items(blocks), [
-    {
-      anchor: @outline.AnchorRef::ListItem(3, 1),
-      title: "項目 A",
-      item_count: 2,
-      refs: ["000006", "000009"],
-      code_count: 1,
-    },
-    {
-      anchor: @outline.AnchorRef::ListItem(3, 2),
-      title: "項目 B",
-      item_count: 0,
-      refs: [],
-      code_count: 0,
-    },
-    {
-      anchor: @outline.AnchorRef::ListItem(3, 3),
-      title: "非太字項目 x",
-      item_count: 0,
-      refs: [],
-      code_count: 1,
-    },
-  ])
-}
+  let lead_e = [txt("Option E")]
+  let rest_e = [txt("Chosen: "), code_inl("single-pass")]
+  assert_eq(
+    @outline.verdict_of(lead_e, rest_e),
+    (@outline.Verdict::Adopted, lead_e, rest_e),
+  )
 
-///|
-test "decision_items returns empty when no H3 >= 2 and no qualifying list" {
-  let single_item_list : Array[@ir.Block] = [
-    @ir.Block::BulletList([li([strong([txt("Only:")]), txt(" one item")])]),
-  ]
-  assert_eq(@outline.decision_items(single_item_list), [])
+  // Leading whitespace in rest is trimmed for matching while rest stays unchanged.
+  let lead_ws = [txt("案 F")]
+  let rest_ws = [txt("  却下。理由本文")]
+  assert_eq(
+    @outline.verdict_of(lead_ws, rest_ws),
+    (@outline.Verdict::Rejected, lead_ws, rest_ws),
+  )
 
-  // Exactly half (1 of 2) is NOT more than half.
-  let half_list : Array[@ir.Block] = [
-    @ir.Block::BulletList([
-      li([strong([txt("A:")]), txt(" lead")]),
-      li([txt("Plain item")]),
-    ]),
-  ]
-  assert_eq(@outline.decision_items(half_list), [])
+  // Words that merely start with a verdict token without an immediate delimiter.
+  let rest_neg1 = [txt("却下しない方針で進める")]
+  assert_eq(
+    @outline.verdict_of(lead_a, rest_neg1),
+    (@outline.Verdict::Unmarked, lead_a, rest_neg1),
+  )
+
+  let rest_neg2 = [txt("採用案は別途検討する")]
+  assert_eq(
+    @outline.verdict_of(lead_a, rest_neg2),
+    (@outline.Verdict::Unmarked, lead_a, rest_neg2),
+  )
+
+  let rest_neg3 = [txt("Rejected . space before delimiter")]
+  assert_eq(
+    @outline.verdict_of(lead_b, rest_neg3),
+    (@outline.Verdict::Unmarked, lead_b, rest_neg3),
+  )
+
+  let rest_neg4 = [txt("却下")]
+  assert_eq(
+    @outline.verdict_of(lead_a, rest_neg4),
+    (@outline.Verdict::Unmarked, lead_a, rest_neg4),
+  )
 }
 
 ///|
@@ -595,92 +505,6 @@ test "option_lists does not promote child list with fewer than 2 lead matches" {
 }
 
 ///|
-test "evidence_groups uses H3 headings even with a single H3" {
-  let blocks : Array[@ir.Block] = [
-    h3("Codebase Audit"),
-    @ir.Block::BulletList([
-      li([
-        code_inl("core/node/config.go:69-87"),
-        txt(" "),
-        code_inl("plain_code"),
-        txt(" "),
-        link_inl("Docs", "https://example.com"),
-        txt(" "),
-        adr_ref("000003"),
-        txt(" "),
-        adr_ref("000003"),
-      ]),
-      li([adr_ref("000006")]),
-    ]),
-  ]
-  assert_eq(@outline.evidence_groups(blocks), [
-    {
-      anchor: @outline.AnchorRef::Heading(1),
-      title: "Codebase Audit",
-      item_count: 2,
-      code_refs: 1,
-      links: 1,
-      adr_refs: 2,
-    },
-  ])
-}
-
-///|
-test "evidence_groups falls back to first majority bold-lead list" {
-  let blocks : Array[@ir.Block] = [
-    @ir.Block::Paragraph([txt("Evidence summary")]),
-    @ir.Block::BulletList([
-      li(
-        [
-          strong([txt("実装確認：")]),
-          code_inl("src/a.mbt:12-20"),
-          txt(" "),
-          link_inl("PR", "https://example.com/pr"),
-        ],
-        children=[
-          @ir.Block::BulletList([
-            li([code_inl("src/b.mbt:3"), txt(" "), adr_ref("000009")]),
-          ]),
-        ],
-      ),
-      li([
-        strong([txt("基準：")]),
-        adr_ref("000006"),
-        txt(" "),
-        adr_ref("000006"),
-      ]),
-    ]),
-  ]
-  assert_eq(@outline.evidence_groups(blocks), [
-    {
-      anchor: @outline.AnchorRef::ListItem(2, 1),
-      title: "実装確認",
-      item_count: 1,
-      code_refs: 2,
-      links: 1,
-      adr_refs: 1,
-    },
-    {
-      anchor: @outline.AnchorRef::ListItem(2, 2),
-      title: "基準",
-      item_count: 0,
-      code_refs: 0,
-      links: 0,
-      adr_refs: 1,
-    },
-  ])
-}
-
-///|
-test "evidence_groups returns empty when no H3 and no majority bold-lead list" {
-  let blocks : Array[@ir.Block] = [
-    @ir.Block::Paragraph([code_inl("src/a.mbt:1")]),
-    @ir.Block::BulletList([li([txt("Plain bullet")])]),
-  ]
-  assert_eq(@outline.evidence_groups(blocks), [])
-}
-
-///|
 test "ref_table parses single, multi-id, inline-spanning qualifier, and leftovers" {
   let blocks : Array[@ir.Block] = [
     @ir.Block::Paragraph([txt("Related ADRs:")]),
@@ -802,30 +626,6 @@ test "ref_table skips non-matching earlier list and returns None if none match" 
     ]),
   ]
   assert_eq(@outline.ref_table(no_match), None)
-}
-
-///|
-test "Heading title falls back to raw_text when text inlines are empty" {
-  let blocks : Array[@ir.Block] = [
-    @ir.Block::Heading(level=3, text=[], raw_text="Raw H3 A"),
-    @ir.Block::Heading(level=3, text=[], raw_text="Raw H3 B"),
-  ]
-  assert_eq(@outline.decision_items(blocks), [
-    {
-      anchor: @outline.AnchorRef::Heading(1),
-      title: "Raw H3 A",
-      item_count: 0,
-      refs: [],
-      code_count: 0,
-    },
-    {
-      anchor: @outline.AnchorRef::Heading(2),
-      title: "Raw H3 B",
-      item_count: 0,
-      refs: [],
-      code_count: 0,
-    },
-  ])
 }
 
 ///|
@@ -976,135 +776,4 @@ test "split_lead form (e) handles parenthetical spanning multiple inlines" {
     @outline.split_lead(li([strong([txt("Title")]), txt("（）：empty")])),
     None,
   )
-}
-
-///|
-test "evidence_groups uses lead key only for list items and keeps H3 verbatim" {
-  let list_blocks : Array[@ir.Block] = [
-    @ir.Block::BulletList([
-      li(
-        [
-          strong([
-            txt(
-              "containerd v2.3.7 モジュールキャッシュの一次コード事実",
-            ),
-          ]),
-          txt("（"),
-          code_inl("go.mod:9"),
-          txt(" の "),
-          code_inl("github.com/x/y v2.3.7"),
-          txt("）："),
-        ],
-        children=[
-          @ir.Block::BulletList([
-            li([code_inl("https://example.com/containerd")]),
-            li([txt("See https://example.com/spec for details")]),
-          ]),
-        ],
-      ),
-      li([
-        strong([txt("Upstream docs")]),
-        txt(" ("),
-        code_inl("docs/spec.md:1-5"),
-        txt("): http://example.org/docs"),
-      ]),
-    ]),
-  ]
-  assert_eq(@outline.evidence_groups(list_blocks), [
-    {
-      anchor: @outline.AnchorRef::ListItem(1, 1),
-      title: "containerd v2.3.7 モジュールキャッシュの一次コード事実",
-      item_count: 2,
-      code_refs: 1,
-      links: 2,
-      adr_refs: 0,
-    },
-    {
-      anchor: @outline.AnchorRef::ListItem(1, 2),
-      title: "Upstream docs",
-      item_count: 0,
-      code_refs: 1,
-      links: 1,
-      adr_refs: 0,
-    },
-  ])
-
-  // H3 group keeps its heading text verbatim, including parentheticals and colons.
-  let h3_blocks : Array[@ir.Block] = [
-    h3("一次コード事実（go.mod:9）："),
-    @ir.Block::Paragraph([txt("See https://example.com/ref")]),
-  ]
-  assert_eq(@outline.evidence_groups(h3_blocks), [
-    {
-      anchor: @outline.AnchorRef::Heading(1),
-      title: "一次コード事実（go.mod:9）：",
-      item_count: 0,
-      code_refs: 0,
-      links: 1,
-      adr_refs: 0,
-    },
-  ])
-}
-
-///|
-test "citation_counts counts Link, inline Code URLs, and bare Text URLs without double-counting" {
-  let blocks : Array[@ir.Block] = [
-    @ir.Block::Paragraph([
-      // Inline::Link whose text is itself a bare URL: must count as 1, not 2.
-      link_inl("https://example.com/a", "https://example.com/a"),
-      txt(" "),
-      // Inline::Link whose text is a Code URL: must count as 1, not 2.
-      @ir.Inline::Link(
-        text=[code_inl("https://example.com/b")],
-        url="https://example.com/b",
-      ),
-      txt(" "),
-      // Inline::Link with nested Strong text URL + code citation: 1 link, 1 code_ref.
-      @ir.Inline::Link(
-        text=[
-          strong([txt("see http://example.com/c")]),
-          txt(" "),
-          code_inl("src/x.mbt:1"),
-        ],
-        url="https://example.com/c",
-      ),
-    ]),
-    @ir.Block::Paragraph([
-      // Valid inline Code URLs (http and https, no whitespace).
-      code_inl("https://example.com/code1"),
-      txt(" "),
-      code_inl("http://example.org/code2?q=1#top"),
-      txt(" "),
-      // Invalid inline Code URLs: whitespace, non-http(s), bare scheme.
-      code_inl("https://example.com/with space"),
-      txt(" "),
-      code_inl(" https://example.com/leading"),
-      txt(" "),
-      code_inl("https://example.com/trailing\u{3000}"),
-      txt(" "),
-      code_inl("ftp://example.com/file"),
-      txt(" "),
-      code_inl("http://"),
-      txt(" "),
-      code_inl("https://"),
-    ]),
-    @ir.Block::Paragraph([
-      // Bare URL runs in Inline::Text separated by ASCII and full-width whitespace.
-      txt(
-        "Check https://example.com/t1\thttp://example.org/t2\u{3000}https://example.com/r?u=https://nested.example",
-      ),
-      txt(" "),
-      // Non-matching Text runs: prefix junk, non-http scheme, bare scheme.
-      txt("foohttps://example.com/bad ftp://example.com/bad http:// https://"),
-      txt(" "),
-      strong([txt("https://example.com/in-strong")]),
-      txt(" "),
-      @ir.Inline::Emphasis([txt("http://example.com/in-em")]),
-    ]),
-    // Fenced code blocks must not contribute links.
-    @ir.Block::CodeBlock(lang="text", code="https://example.com/in-codeblock"),
-  ]
-  // Links: 3 Inline::Link + 2 Code URLs + 3 Text URLs + 1 Strong Text URL + 1 Emphasis Text URL = 10.
-  // Code refs: 1 (`src/x.mbt:1`).
-  assert_eq(@outline.citation_counts(blocks), (1, 10))
 }

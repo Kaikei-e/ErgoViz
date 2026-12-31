@@ -92,6 +92,10 @@ fn sample_adr() -> String {
     #|日本語テキストと emoji 🚀 を含む入力。
     #|## Decision
     #|線形メモリ UTF-8 エンベロープを使用する。
+    #|### 1. 入力
+    #|UTF-8 バイト列を受け取る。
+    #|### 2. 出力
+    #|状態と本文を返す。
     #|## Consequences
     #|### Unknowns
     #|- ブラウザ印刷時の折り畳み挙動。
@@ -107,13 +111,13 @@ test "compile_utf8 compiles valid UTF-8 ADR with flags=0 and flags=1" {
   assert_true(contains_str(html0, "<!DOCTYPE html>"))
   assert_true(contains_str(html0, "WASM ABI テスト"))
   assert_true(contains_str(html0, "emoji 🚀"))
-  assert_true(contains_str(html0, "<details class=\"ev-section\">"))
-  assert_false(contains_str(html0, "<details class=\"ev-section\" open>"))
+  assert_true(contains_str(html0, "<details class=\"ev-index-more\">"))
+  assert_false(contains_str(html0, "<details class=\"ev-index-more\" open>"))
 
   let (st1, html1) = call_compile_str(src, 1)
   assert_eq(st1, 0)
-  assert_true(contains_str(html1, "<details class=\"ev-section\" open>"))
-  assert_false(contains_str(html1, "<details class=\"ev-section\">"))
+  assert_true(contains_str(html1, "<details class=\"ev-index-more\" open>"))
+  assert_false(contains_str(html1, "<details class=\"ev-index-more\">"))
 }
 
 ///|
@@ -336,19 +340,31 @@ test "compile_utf8_with_config matches compile_utf8 when cfg_len == 0 and compil
     #|参照 [[0049]] を確認する。
     #|## 決定
     #|第5エクスポートを追加する。
+    #|### 1. 入力
+    #|設定を UTF-8 で受け取る。
+    #|### 2. 互換性
+    #|既存の 4 エクスポートは変えない。
     #|## 影響とトレードオフ
     #|### 未確認
     #|- 外部ホストの互換性。
   let (st_jp0, html_jp0) = call_compile_str_with_config(jp_adr, jp_cfg, 0)
   assert_eq(st_jp0, 0)
   assert_true(contains_str(html_jp0, "WASM 設定注入テスト"))
-  assert_true(contains_str(html_jp0, "[[0049]]"))
-  assert_true(contains_str(html_jp0, "ev-unknowns-active"))
-  assert_true(contains_str(html_jp0, "<details class=\"ev-section\">"))
+  assert_true(
+    contains_str(
+      html_jp0, "<a class=\"ev-adr-ref\" href=\"#ev-ref-0049\">0049</a>",
+    ),
+  )
+  assert_true(
+    contains_str(
+      html_jp0, "<span>Unknowns</span><span class=\"ev-open-count\">1</span>",
+    ),
+  )
+  assert_true(contains_str(html_jp0, "<details class=\"ev-index-more\">"))
 
   let (st_jp1, html_jp1) = call_compile_str_with_config(jp_adr, jp_cfg, 1)
   assert_eq(st_jp1, 0)
-  assert_true(contains_str(html_jp1, "<details class=\"ev-section\" open>"))
+  assert_true(contains_str(html_jp1, "<details class=\"ev-index-more\" open>"))
 
   let (st_bad_cfg, json_bad_cfg) = call_compile_str_with_config(
     jp_adr, "preset: spec\n", 0,

@@ -82,37 +82,6 @@ fn write_svg_line(
 }
 
 ///|
-fn write_svg_arrow_polygon(
-  buf : StringBuilder,
-  cls : String,
-  tip_x : Int32,
-  tip_y : Int32,
-  dir : String,
-) -> Unit {
-  let (x2, y2, x3, y3) = match dir {
-    "left" => (tip_x + 8, tip_y - 4, tip_x + 8, tip_y + 4)
-    "down" => (tip_x - 4, tip_y - 8, tip_x + 4, tip_y - 8)
-    "up" => (tip_x - 4, tip_y + 8, tip_x + 4, tip_y + 8)
-    _ => (tip_x - 8, tip_y - 4, tip_x - 8, tip_y + 4)
-  }
-  buf.write_string("<polygon class=\"")
-  buf.write_string(cls)
-  buf.write_string("\" points=\"")
-  buf.write_string(tip_x.to_string())
-  buf.write_char(',')
-  buf.write_string(tip_y.to_string())
-  buf.write_char(' ')
-  buf.write_string(x2.to_string())
-  buf.write_char(',')
-  buf.write_string(y2.to_string())
-  buf.write_char(' ')
-  buf.write_string(x3.to_string())
-  buf.write_char(',')
-  buf.write_string(y3.to_string())
-  buf.write_string("\"></polygon>")
-}
-
-///|
 fn write_svg_text(
   buf : StringBuilder,
   cls : String,

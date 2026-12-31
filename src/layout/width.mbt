@@ -185,3 +185,18 @@ pub fn estimate_text_units(text : String) -> Int32 {
   }
   total
 }
+
+///|
+/// Map a document title's estimated display width to a 1..4 heading size step.
+pub fn title_step(title : String) -> Int32 {
+  let units = estimate_text_units(title)
+  if units <= 32 {
+    1
+  } else if units <= 72 {
+    2
+  } else if units <= 100 {
+    3
+  } else {
+    4
+  }
+}
