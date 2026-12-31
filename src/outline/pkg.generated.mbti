@@ -7,19 +7,33 @@ import {
 }
 
 // Values
-pub fn citation_counts(Array[@ir.Block]) -> (Int32, Int32)
+pub fn adr_id_from_h1(String?) -> String?
 
-pub fn decision_items(Array[@ir.Block]) -> Array[DecisionItem]
+pub fn classify_slot_heading(String) -> SlotKind?
 
-pub fn evidence_groups(Array[@ir.Block]) -> Array[EvidenceGroup]
+pub fn classify_slot_key(String) -> SlotKind?
 
-pub fn is_code_citation(String) -> Bool
+pub fn consequence_parts(Array[@ir.Block]) -> Array[ConsequencePart]
+
+pub fn document_parts(@ir.DocumentIR) -> Array[DocPart]
+
+pub fn effect_of(@ir.AdrStatus) -> Effect
+
+pub fn is_alternatives_heading(String) -> Bool
+
+pub fn locate_text(Array[@ir.Section], String) -> TextLocation?
 
 pub fn option_lists(Array[@ir.Block]) -> Array[OptionList]
 
 pub fn ref_table(Array[@ir.Block]) -> RefTable?
 
+pub fn related_rows(@ir.DocumentIR) -> Array[RelatedRow]
+
+pub fn slot_item_texts(Array[@ir.Block]) -> Array[String]
+
 pub fn split_lead(@ir.ListItem) -> LeadSplit?
+
+pub fn split_leading_ordinal(Array[@ir.Inline]) -> (String, Array[@ir.Inline])?
 
 pub fn verdict_of(Array[@ir.Inline], Array[@ir.Inline]) -> (Verdict, Array[@ir.Inline], Array[@ir.Inline])
 
@@ -34,22 +48,34 @@ pub(all) enum AnchorRef {
 pub impl Show for AnchorRef
 
 #derive(Eq, @debug.Debug)
-pub(all) struct DecisionItem {
-  anchor : AnchorRef
-  title : String
-  item_count : Int32
-  refs : Array[String]
-  code_count : Int32
+pub(all) struct BlockRange {
+  start : Int32
+  end : Int32
+  first_h3 : Int32
 }
 
 #derive(Eq, @debug.Debug)
-pub(all) struct EvidenceGroup {
-  anchor : AnchorRef
-  title : String
-  item_count : Int32
-  code_refs : Int32
-  links : Int32
-  adr_refs : Int32
+pub(all) enum ConsequencePart {
+  Ledger(Array[LedgerEntry])
+  Flow(SourceBlock)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DocPart {
+  section_index : Int32
+  kind : @ir.SectionKind
+  heading : Array[@ir.Inline]
+  heading_text : String
+  promoted_h3 : Int32
+  ranges : Array[BlockRange]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Effect {
+  Binding
+  Pending
+  Inactive
+  Unstated
 }
 
 #derive(Eq, @debug.Debug)
@@ -57,6 +83,16 @@ pub(all) struct LeadSplit {
   key : String
   lead : Array[@ir.Inline]
   rest : Array[@ir.Inline]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LedgerEntry {
+  kind : SlotKind
+  anchor : AnchorRef
+  title : Array[@ir.Inline]
+  lead_rest : Array[@ir.Inline]
+  body : Array[SourceBlock]
+  children : Array[@ir.Block]
 }
 
 #derive(Eq, @debug.Debug)
@@ -89,6 +125,44 @@ pub(all) struct RefTable {
   block_index : Int32
   rows : Array[RefRow]
   leftovers : Array[Int32]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RelatedRow {
+  id : String
+  relation : Relation
+  qualifier : String
+  description : Array[@ir.Inline]
+  children : Array[@ir.Block]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Relation {
+  Supersedes
+  DependsOn
+  Mentioned
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SlotKind {
+  Pros
+  ConsTradeoffs
+  Risks
+  Unknowns
+  RevisitThreshold
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SourceBlock {
+  index : Int32
+  block : @ir.Block
+  item_numbers : Array[Int32]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TextLocation {
+  section_index : Int32
+  anchor : AnchorRef?
 }
 
 #derive(Eq, @debug.Debug)

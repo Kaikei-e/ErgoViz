@@ -45,18 +45,6 @@ pub(all) struct LeadSplit {
 }
 
 ///|
-/// Summary entry for a single decision item (H3 or bold-lead list item) used to
-/// build the decision map.
-#derive(Eq, Debug)
-pub(all) struct DecisionItem {
-  anchor : AnchorRef
-  title : String
-  item_count : Int32
-  refs : Array[String]
-  code_count : Int32
-}
-
-///|
 /// Structured option card extracted from a bold-lead list item, including an
 /// optional single level of nested sub-options.
 #derive(Eq, Debug)
@@ -77,19 +65,6 @@ pub(all) struct OptionList {
   block_index : Int32
   ordered : Bool
   items : Array[OptionItem]
-}
-
-///|
-/// Summary row for a single evidence group (H3 or bold-lead list item) used to
-/// build the evidence index table.
-#derive(Eq, Debug)
-pub(all) struct EvidenceGroup {
-  anchor : AnchorRef
-  title : String
-  item_count : Int32
-  code_refs : Int32
-  links : Int32
-  adr_refs : Int32
 }
 
 ///|
