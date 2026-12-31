@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+The compiled document is redesigned as one continuous page. Input format, Plane 1
+validation, `--expand-all`, and the Core WASM ABI are unchanged; the emitted HTML
+structure, class names, and CSP hash are not.
+
+### Added
+
+- Header drawn as the ADR's own node in the decision graph: ADRs it builds on to
+  the left, status and title in the center, reopen conditions and unknowns to the
+  right, each linked to its place in the text.
+- Status shown by word, surface, and line style, with an explicit note on whether
+  the decision is binding.
+- Section index that stays in view on wide screens, and a clause list at the top
+  of long decisions.
+- Related ADRs table for every document that references another ADR, with one row
+  per ID and links from the text.
+
+### Changed
+
+- All sections are visible by default and each source block appears once.
+- Consequences are grouped by meaning in two columns with `+`, `−`, `!`, `?`, and
+  `↺` marks.
+- `ev-flow` is one HTML track, horizontal or vertical by available width, and
+  `ev-metrics` puts labels and values in tables, so figure text stays readable on
+  small screens.
+- Alternatives whose reason starts with an explicit verdict (`却下。`) are marked
+  Rejected or Adopted.
+- `[[000001]]` references show the bare ID.
+
+### Removed
+
+- Five-lens tabs, KPI tiles, decision map cards, outline rail, evidence index,
+  Spotlight toggle, dependency graph SVG, and the duplicated full-text archive.
+
 ## [0.2.0] - 2026-12-07
 
 Structural visualization for real-world ADRs and a light-only palette. The Core
