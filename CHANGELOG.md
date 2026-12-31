@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+
 The compiled document is redesigned as one continuous page. Input format, Plane 1
 validation, `--expand-all`, and the Core WASM ABI are unchanged; the emitted HTML
 structure, class names, and CSP hash are not.
@@ -99,5 +101,6 @@ single-ADR compiler for DocDag, implemented in MoonBit (`--target wasm`).
   ADR graph checks, harness lint, MoonBit compiler verification, and tagged
   releases (`moon.mod` version is the single source of truth).
 
+[0.3.0]: https://github.com/Kaikei-e/ErgoViz/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Kaikei-e/ErgoViz/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Kaikei-e/ErgoViz/releases/tag/v0.1.0
