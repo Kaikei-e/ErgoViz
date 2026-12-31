@@ -1,128 +1,158 @@
 <h1 align="center">ErgoViz</h1>
 
 <p align="center">
-  Deterministic, Zero-JS single-ADR compiler for <a href="https://github.com/Kaikei-e/DocDag">DocDag</a>, written in <a href="https://www.moonbitlang.com/">MoonBit</a> (<code>--target wasm</code>).<br />
-  Compiles one Markdown ADR into a self-contained HTML5 document with identical bytes across browsers, Node.js, and Wasmtime.
+  Turns one Markdown ADR into one HTML page that shows what was decided,<br />
+  whether it is in force, and what is still unknown.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Kaikei-e/ErgoViz/actions/workflows/adr-graph.yml"><img src="https://github.com/Kaikei-e/ErgoViz/actions/workflows/adr-graph.yml/badge.svg" alt="ADR supersedes graph" /></a>
-  <a href="https://github.com/Kaikei-e/ErgoViz/actions/workflows/harness-lint.yml"><img src="https://github.com/Kaikei-e/ErgoViz/actions/workflows/harness-lint.yml/badge.svg" alt="Agent harness &amp; boundary lint" /></a>
-  <a href="https://github.com/Kaikei-e/ErgoViz/actions/workflows/moonbit-compiler.yml"><img src="https://github.com/Kaikei-e/ErgoViz/actions/workflows/moonbit-compiler.yml/badge.svg" alt="MoonBit compiler &amp; dual-host verification" /></a>
+  <a href="https://github.com/Kaikei-e/ErgoViz/actions/workflows/moonbit-compiler.yml"><img src="https://github.com/Kaikei-e/ErgoViz/actions/workflows/moonbit-compiler.yml/badge.svg" alt="MoonBit compiler and dual-host verification" /></a>
+  <a href="https://github.com/Kaikei-e/ErgoViz/actions/workflows/harness-lint.yml"><img src="https://github.com/Kaikei-e/ErgoViz/actions/workflows/harness-lint.yml/badge.svg" alt="Agent harness and boundary lint" /></a>
+  <a href="https://github.com/Kaikei-e/ErgoViz/actions/workflows/adr-graph.yml"><img src="https://github.com/Kaikei-e/ErgoViz/actions/workflows/adr-graph.yml/badge.svg" alt="ADR graph check" /></a>
 </p>
 
 <p align="center"><img src="docs/images/readme/hero.webp" alt="A proposed ADR compiled by ErgoViz, on desktop and on a phone: status and title in the center, ADRs it builds on to the left, reopen conditions and unknowns to the right" width="100%" /></p>
 
-<p align="center"><a href="#what-ergoviz-does">What ErgoViz does</a> · <a href="#screens">Screens</a> · <a href="#quick-start">Quick start</a> · <a href="#input-format">Input format</a> · <a href="#output--wasm-abi">Output &amp; WASM ABI</a> · <a href="#repository-map">Repository map</a> · <a href="#development">Development</a> · <a href="#adrs">ADRs</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="RELEASING.md">Releasing</a></p>
+ErgoViz lays out an ADR (architecture decision record) so that the first screen answers a reader's first questions. The full text follows on the same page.
 
-## What ErgoViz does
+- **The output is a single file.** It has no JavaScript, makes no network requests, and opens offline, so you can attach it to a review or archive it.
+- **Nothing is guessed.** Every heading, table, and diagram on the page comes from something written in the ADR. ErgoViz does not summarize or rephrase.
+- **Broken input stops the build; open questions do not.** A missing section is an error with a line number. An unknown is shown to the reader.
+- **The same input gives the same bytes** in a browser, Node.js, and Wasmtime.
 
-ErgoViz is a pure two-stage compiler (`compile(source, options) -> Result[String, Array[Diagnostic]]`): Layer 1 (`parse_and_validate`) checks one ADR against a strict schema, and Layer 2 (`render_html`) emits a single offline HTML5 file with inline CSS, inline integer-coordinate SVGs, and zero external dependencies (`moonbitlang/core` only; hosts and repo scripts use stdlib only).
-
-**What it does not do:**
-- No cross-document graph checks (`depends-on`, `supersedes`, cycle detection, immutability). Run `docdag validate` for corpus integrity.
-- No LLM summarization, prose rewriting, or heuristic extraction. Every header entry, slot, table, and diagram maps directly from explicit document syntax.
-- No runtime JavaScript, no `<form>` elements, no network calls, and no inline `style="..."` attributes in emitted HTML or SVG.
-
-**Two-Plane validation:**
-- **Plane 1 (Structural Integrity, fail-closed):** Missing or invalid YAML frontmatter, invalid calendar dates, missing or out-of-order required headings, malformed `ev-*` blocks, unknown `verdict` keys, mismatched comparison columns, unclosed fences, or invalid `[[NNNNNN]]` references abort compilation and return sorted JSON diagnostics with no HTML output.
-- **Plane 2 (Epistemic Uncertainty, fail-open):** Explicit `Unknowns` entries and `?` rating cells are kept as first-class data rather than errors, accompanied by two non-blocking audit signals computed from `ev-compare`:
-  1. Flags `verdict` cells rated `低`/`low`, `?`, or lower than another option.
-  2. Flags when `verdict` is rated `高`/`high` on every criterion while `Cons / Tradeoffs` has no meaningful entries.
-
-## Screens
-
-Every screenshot below is real Zero-JS HTML compiled by `wasm_abi.wasm` from the synthetic fixture in [`fixtures/readme-sample-adr.md`](fixtures/readme-sample-adr.md). The status comparison changes only the fixture's `status` value.
-
-<table>
-  <tr><td width="50%" align="center"><img src="docs/images/readme/status-desktop.webp" alt="The same ADR header as accepted, on solid forest green, and as superseded, on a pale surface with the title struck through" width="100%" /><br /><sub><b>Status</b> · whether the decision is in force shows in the word, the surface, and the title</sub></td><td width="50%" align="center"><img src="docs/images/readme/decision-desktop.webp" alt="Decision section with a five-stage rollout track and a module tree" width="100%" /><br /><sub><b>Decision</b> · <code>ev-flow</code> stages by reversibility and an <code>ev-tree</code> diagram</sub></td></tr>
-  <tr><td width="50%" align="center"><img src="docs/images/readme/alternatives-desktop.webp" alt="Alternatives section with a comparison table and the reasons for each option" width="100%" /><br /><sub><b>Alternatives</b> · <code>ev-compare</code> ratings, then each option beside its reason</sub></td><td width="50%" align="center"><img src="docs/images/readme/evidence-desktop.webp" alt="Evidence section with a stacked breakdown, latency ranges, and a limit" width="100%" /><br /><sub><b>Evidence</b> · <code>ev-metrics</code> values in tables beside integer-coordinate bars</sub></td></tr>
-</table>
+ErgoViz reads one ADR at a time. To check links between ADRs, such as cycles or IDs that do not exist, use [DocDag](https://github.com/Kaikei-e/DocDag), whose ADR format it follows.
 
 ## Quick start
 
-### Build and Node.js CLI
-
-Requires the [MoonBit toolchain](https://www.moonbitlang.com/download/) (`moon`). `hosts/js/cli.mjs` reads UTF-8 Markdown from `stdin`, writes UTF-8 HTML5 (`exit 0`) or JSON diagnostics (`exit 1`) to `stdout`, and accepts `--wasm`, `--config`, `--expand-all`, `--flags <int>`, and `--version` (reads the package version from root `moon.mod`):
+You need [MoonBit](https://www.moonbitlang.com/download/) (`moon`) and Node.js.
 
 ```bash
+git clone https://github.com/Kaikei-e/ErgoViz.git
+cd ErgoViz
 moon build --target wasm --release
-WASM=_build/wasm/release/build/wasm_abi/wasm_abi.wasm
 
-node hosts/js/cli.mjs --version
-node hosts/js/cli.mjs --wasm "$WASM" < docs/ADR/000003.md > adr-000003.html
-node hosts/js/cli.mjs --wasm "$WASM" --expand-all < docs/ADR/000003.md > adr-print.html
-node hosts/js/cli.mjs --wasm "$WASM" --config path/to/docdag.yaml < path/to/0001.md > adr.html
+node hosts/js/cli.mjs --wasm _build/wasm/release/build/wasm_abi/wasm_abi.wasm \
+  < fixtures/readme-sample-adr.md > /tmp/sample.html
 ```
 
-### Wasmtime (WASI Preview 1)
+Open `/tmp/sample.html` in a browser. It is the page shown above.
 
-`hosts/wasmtime/runner.wat` preloads `wasm_abi.wasm` directly with no `--dir` capabilities. Pass `ERGOVIZ_FLAGS=1` for `--expand-all`; for schema injection, prepend `docdag.yaml` to `stdin` and set `ERGOVIZ_CONFIG_LEN` to its byte length:
+To skip the build, download the `.wasm` file from a [release](https://github.com/Kaikei-e/ErgoViz/releases) and pass its path to `--wasm`. Release 0.2.0 still produces the earlier tabbed layout; see the [changelog](CHANGELOG.md) for what changed since.
 
-```bash
-WASM=_build/wasm/release/build/wasm_abi/wasm_abi.wasm
-wasmtime run --preload ergoviz="$WASM" hosts/wasmtime/runner.wat < docs/ADR/000003.md > adr.html
-wasmtime run --preload ergoviz="$WASM" --env ERGOVIZ_FLAGS=1 hosts/wasmtime/runner.wat \
-  < docs/ADR/000003.md > adr-print.html
+## Reading the page
 
-CFG_LEN=$(wc -c < path/to/docdag.yaml | tr -d ' ')
-cat path/to/docdag.yaml path/to/0001.md | wasmtime run --preload ergoviz="$WASM" \
-  --env "ERGOVIZ_CONFIG_LEN=${CFG_LEN}" hosts/wasmtime/runner.wat > adr.html
+The screenshots come from [`fixtures/readme-sample-adr.md`](fixtures/readme-sample-adr.md), a made-up ADR. For the first one, only its `status` was changed.
+
+**Is it in force?** The header shows the status with a word, a background, and a line style, so it does not depend on color alone. On the left are the ADRs this one builds on or replaces. On the right are the conditions that would reopen it and what nobody has checked yet, each linked to its place in the text.
+
+<img src="docs/images/readme/status-desktop.webp" alt="The same ADR header as accepted, on solid forest green, and as superseded, on a pale surface with the title struck through" width="100%" />
+
+**What will happen?** A rollout is drawn as a track that marks which steps can be undone.
+
+<img src="docs/images/readme/decision-desktop.webp" alt="Decision section with a five-stage rollout track and a module tree" width="100%" />
+
+**What else was considered?** Options are compared on the same criteria. A weak or unknown rating of the recommended option is flagged.
+
+<img src="docs/images/readme/alternatives-desktop.webp" alt="Alternatives section with a comparison table and the reasons for each option" width="100%" />
+
+**What is it based on?** Measurements appear as numbers next to bars.
+
+<img src="docs/images/readme/evidence-desktop.webp" alt="Evidence section with a stacked breakdown, latency ranges, and a limit" width="100%" />
+
+Consequences, context, and a table of related ADRs follow on the same page. All of it can be found with the browser's in-page search.
+
+## Writing an ADR
+
+This is a complete ADR that compiles as is:
+
+```markdown
+---
+title: Store sessions in PostgreSQL
+date: 2026-10-02
+status: proposed
+affected_components:
+  - auth
+depends-on:
+  - "000012"
+---
+
+# ADR-000031: Store sessions in PostgreSQL
+
+## Status
+
+Proposed
+
+## Context
+
+Sessions live in the memory of each web server, so a deploy signs everyone out.
+
+## Decision
+
+Keep sessions in the PostgreSQL database chosen in [[000012]].
+
+### Alternatives
+
+- **Redis (rejected)**: one more service to run for a small amount of data.
+- **Signed cookies**: no server state, but a session cannot be revoked.
+
+## Consequences
+
+- **Gains**: deploys no longer sign users out.
+- **Losses**: every request reads the database once.
+- **Unknowns**: the load at the morning peak has not been measured.
+- **Revisit Threshold**: session reads exceed 20% of database time.
 ```
 
-### Browser / Node.js ESM
+**Frontmatter.** `title`, `date`, `status`, and `affected_components` are required. `status` is `proposed`, `accepted`, `superseded`, or `withdrawn`. `tags`, `depends-on`, and `supersedes` are optional. Quote ADR IDs, and quote any value that contains `: `.
 
-`hosts/js/ergoviz-wasm.mjs` checks zero host imports, manages `alloc`/`dealloc`, and accepts a `Response`, `Uint8Array`, `ArrayBuffer`, or `WebAssembly.Module` (raw byte helpers: `compileRawBytes`, `compileRawBytesWithConfig`):
+**Sections.** `Status`, `Context`, `Decision`, and `Consequences` are required, in that order. You can add `Alternatives`, `Evidence`, `Related ADRs`, or any heading of your own.
 
-```js
-import { loadErgoViz } from "./hosts/js/ergoviz-wasm.mjs";
+**Consequences.** Start a list item or a level-3 heading with one of these words to place it in the matching group. Other content stays where you wrote it.
 
-const ergoviz = await loadErgoViz(await fetch("./wasm_abi.wasm"));
-const result = ergoviz.compile(markdownText, {
-  expandAll: false,
-  configYaml: docdagYamlText, // optional; omit for default Profile A
-});
-
-if (result.ok) {
-  console.log(result.html); // exact UTF-8 bytes in result.rawBytes
-} else {
-  console.error(result.diagnostics); // sorted [{ code, plane, line, col, message }]
-}
-```
-
-## Input format
-
-**Profile A frontmatter:** Parsed by a strict YAML subset (no anchors, aliases, merge keys, tags, flow mappings, tabs, or implicit type coercion; quote scalars containing `: `). Required keys: `title`, `date` (`YYYY-MM-DD`), `status` (`proposed | accepted | superseded | withdrawn`), `affected_components` (non-empty string list). Optional keys: `tags`, `depends-on`, `supersedes` (6-digit zero-padded IDs).
-
-**`docdag.yaml` schema injection:** Passing a repository's `docdag.yaml` overrides `id_width` (`1..=12`), `status_values`, `fields`, `edges`, and `sections` (heading level `1..=6`, `|` aliases, and ordering) under the same Plane 1 validation without host filesystem I/O.
-
-**Headings and Markdown features:**
-- Default required H2 order: `Status`, `Context`, `Decision`, `Consequences`. Recognized section aliases set where a section appears and how it is laid out: `Status` (`ステータス`), `Context` (`コンテキスト`), `Decision` (`決定`), `Consequences` (`影響とトレードオフ`, `帰結`), `Evidence` (`Benchmarks`, `根拠`, `根拠（調査結果・出典）`), `Alternatives` (`Considered Alternatives`, `Alternatives Considered`, `Options Considered`, `検討した代替案`, `代替案と棄却理由`), `Related` (`Related ADRs`, `Related Decisions`, `関連ADR`, `関連 ADR`). Any other H2 is kept as an ordinary section after `Evidence`.
-- **Nested list tables:** Indented GFM pipe tables (header row + `| --- |` delimiter) inside bullet or ordered lists are parsed as tables with inline formatting and `id_width` reference checks inside cells.
-- **Two-column bold-lead lists:** List items starting with bold text ending in one delimiter (`。`, `：`, `:`, `.`) with UAX #11 width `<= 40` units and trailing body text or child blocks render in a 2-column key/value grid on desktop and stack on mobile.
-
-### Allowlisted slot keywords
-
-Slots are extracted strictly by exact match after stripping at most one trailing punctuation character (`。`, `：`, `:`, `.`). Placeholders (`""`, `"-"`, `"なし"`, `"none"`, `"n/a"`) are ignored. Under `Consequences`, both `section_level + 1` headings (default H3) and bold-lead list items (outside an allowlisted H3) populate all five slots; under `Context` and `Evidence`, bold-lead list items populate `Unknowns` only.
-
-| Slot | Allowed exact keywords |
+| Group | Words |
 |---|---|
-| **Unknowns** | `Unknowns`, `Unverified`, `Open Questions`, `未確認`, `未確認事項`, `確かめていないこと` |
-| **Revisit Threshold** | `Revisit Threshold`, `Verification Gates`, `決定を覆す条件`, `決定を覆す条件（Threshold）`, `今後の検証ゲート`, `見直し条件` |
-| **Pros** | `Pros`, `Gains`, `Benefits`, `得るもの`, `メリット`, `利点` |
-| **Cons / Tradeoffs** | `Cons`, `Cons / Tradeoffs`, `Tradeoffs`, `Losses`, `失うもの`, `デメリット`, `トレードオフ` |
-| **Risks** | `Risks`, `Accepted Risks`, `引き受けるリスク`, `リスク` |
+| Gains | `Pros`, `Gains`, `Benefits`, `得るもの`, `メリット`, `利点` |
+| Losses | `Cons`, `Cons / Tradeoffs`, `Tradeoffs`, `Losses`, `失うもの`, `デメリット`, `トレードオフ` |
+| Risks | `Risks`, `Accepted Risks`, `引き受けるリスク`, `リスク` |
+| Unknowns | `Unknowns`, `Unverified`, `Open Questions`, `未確認`, `未確認事項`, `未決事項`, `確かめていないこと`, `確かめていない範囲` |
+| Revisit conditions | `Revisit Threshold`, `Verification Gates`, `見直し条件`, `決定を覆す条件`, `今後の検証ゲート` |
 
-### Typed `ev-*` fenced blocks
+In `Context` and `Evidence`, list items that start with an Unknowns word are collected as well.
 
-All four `ev-*` fences use the strict YAML subset parser and reject unknown or duplicate keys in Plane 1.
+**Alternatives.** Start each option with a bold name. It is marked as rejected or adopted only if you say so, either in the name, as in `**Redis (rejected)**:`, or as the first word of the reason. The words are `rejected`, `adopted`, `chosen`, `却下`, `棄却`, `不採用`, and `採用`.
 
-| Block | Required keys | Optional keys & enums | Limits & rendering |
-|---|---|---|---|
-| `ev-compare` | `options` (`>= 2` `key: label`), `criteria` (`>= 1` `- name: [ratings]`), `verdict` (declared option key) | Ratings: `低`, `中`, `高`, `low`, `mid`, `high`, `?` (higher is better) | Rating count must match `options`; unique criterion names |
-| `ev-tree` | `title`, `children` (non-empty) | Node: scalar label, or mapping (`label`, `note?`, `children?`) | Flat depth-1 renders as list; SVG if `<= 15` nodes, depth `1..=4`, `label <= 24` and `note <= 28` UAX #11 units, else HTML+CSS tree |
-| `ev-flow` | `title`, `steps` (`1..=32`) | `lanes` (`0..=8`: `id`, `label`), `edges` (`0..=64`: `from`, `to`, `label?`; omit for sequential chain, `edges: []` for none). Step: `id`, `label`, `lane?`, `note?`, `kind?` (`step` \| `gate` \| `start` \| `end`, default `step`), `zone?` (`neutral` \| `reversible` \| `gate` \| `irreversible`, default `neutral`) | Unique lane/step `id`s; `lane`/`from`/`to` must be declared. One HTML track: horizontal for `2..=6` steps when the width allows, else vertical. Labelled or non-sequential edges are written as `Next: ...` |
-| `ev-metrics` | `title`, plus non-empty `breakdown` and/or `bars` | `unit`, `breakdown` (`1..=16`: `label`, `value`, `tone?`, sum `> 0`, default `neutral`), `bars` (`1..=32`: `label`, `value` XOR `min`+`max` with `min <= max`, `note?`, `tone?`, default `accent`), `threshold` (`value`, `label?`; requires `bars`, `value > 0`). `tone`: `ok \| warn \| danger \| accent \| neutral` | Non-negative decimal `0..=1_000_000_000`, up to 3 fractional digits (`Int64` milli-units, no floats). Labels and values are HTML tables; SVG draws only the bars. The threshold is always written out, and `threshold > 2 * max(bars)` is marked `beyond this scale` instead of drawn |
+**References.** Write `[[000012]]` to mention another ADR. The page lists every mentioned ADR in one table.
+
+<details>
+<summary>Section names in Japanese, and other details</summary>
+
+- Other accepted names for the recognized sections:
+
+  | Section | Also accepted |
+  |---|---|
+  | `Status` | `ステータス` |
+  | `Context` | `コンテキスト` |
+  | `Decision` | `決定` |
+  | `Consequences` | `影響とトレードオフ`, `帰結` |
+  | `Alternatives` | `Considered Alternatives`, `Alternatives Considered`, `Options Considered`, `検討した代替案`, `代替案と棄却理由` |
+  | `Evidence` | `Benchmarks`, `根拠`, `根拠（調査結果・出典）` |
+  | `Related ADRs` | `Related Decisions`, `関連ADR`, `関連 ADR` |
+
+  The four required sections must use their English names unless you pass a [`docdag.yaml`](#other-adr-formats) that allows others.
+- `Alternatives` can be a section of its own or a level-3 heading inside `Decision`.
+- A group word may be followed by more text after a space, `/`, `(`, `・`, `、`, `と`, or their full-width forms: `**Losses (cost)**:` counts as Losses. If several words match, the longest wins.
+- `-`, `none`, `n/a`, and `なし` count as "nothing recorded".
+- Lists whose items start with a bold name are laid out in two columns when every name is short enough.
+- Tables work inside list items.
+- Frontmatter and `ev-*` blocks use a strict subset of YAML: no anchors, aliases, tags, inline mappings, tabs, or guessed types.
+
+</details>
+
+### Diagrams
+
+Four fenced blocks draw figures from plain data. Unknown or repeated keys are errors, so a typo does not silently drop part of a figure.
+
+**`ev-compare`** rates options against criteria. Ratings are `high`, `mid`, `low`, or `?` (also `高`, `中`, `低`); higher is always better.
 
 ````markdown
 ```ev-compare
@@ -134,59 +164,35 @@ criteria:
   - Memory use: [mid, ?]
 verdict: linear
 ```
+````
 
-```ev-tree
-title: Compiler Pipeline
-children:
-  - label: Layer 1
-    note: Fail-closed
-    children: [YAML subset, Markdown]
-  - label: Layer 2
-    note: Zero-JS
-    children: [HTML5 and CSP, Compact SVG]
-```
+**`ev-flow`** shows steps in order and whether each can be undone.
 
+````markdown
 ```ev-flow
 title: Dual-Write Migration
-lanes:
-  - id: app
-    label: Application
-  - id: db
-    label: Storage
 steps:
   - id: dual
     label: Enable dual write
-    lane: app
-    kind: start
     zone: reversible
   - id: check
     label: Verify parity
-    note: Zero drift for 7d
+    note: Zero drift for 7 days
     kind: gate
     zone: gate
   - id: drop
     label: Drop legacy table
-    lane: db
     kind: end
     zone: irreversible
-edges:
-  - from: dual
-    to: check
-  - from: check
-    to: drop
-    label: pass
 ```
+````
 
+**`ev-metrics`** shows shares of a total, or values and ranges against a limit.
+
+````markdown
 ```ev-metrics
 title: Compile Latency (p95)
 unit: ms
-breakdown:
-  - label: Parse and validate
-    value: 1.4
-    tone: accent
-  - label: Layout and render
-    value: 2.1
-    tone: ok
 bars:
   - label: Small ADR
     value: 3.5
@@ -194,7 +200,6 @@ bars:
   - label: Large ADR
     min: 11.2
     max: 14.8
-    note: 200 KB input
     tone: warn
 threshold:
   value: 50
@@ -202,90 +207,171 @@ threshold:
 ```
 ````
 
-## Output & WASM ABI
+**`ev-tree`** shows a hierarchy.
 
-- **One continuous document:** Every section is visible by default and each source block appears once, so in-page search and deep links reach all of it. There are no tabs, form controls, or hidden panels.
-  1. **Header:** the ADR's own node in the decision graph. The center shows status, whether it is binding, title, ID (when the H1 starts with `ADR-<digits>`), date, components, and the `ev-compare` recommendation. The left lists `Supersedes` and `Depends on`. The right lists up to three `Revisit if` conditions, Plane 2 signals, and `Unknowns` with a count, each linked to its place in the text.
-  2. **Index:** a sticky section list on wide viewports, with H3 links under sections that have two or more.
-  3. **Sections:** `Decision`, `Alternatives`, `Consequences`, `Context`, `Evidence`, other H2s, `Status`, `Related`. An ADR that is not in force starts with `Status`. `Status` and `Date` sections that only repeat the frontmatter are omitted.
-  4. **Alternatives:** the `ev-compare` table, then each option beside its reason. `Rejected` / `Adopted` appears only when the source says so.
-  5. **Consequences:** allowlisted slots in two columns, marked `+`, `−`, `!`, `?`, and `↺`. Anything else stays in place as ordinary text.
-- **Expand / print & media support:** `--expand-all` (`flags & 1`) sets `open` on every `<details>`. `@media print` drops the index and solid surfaces. `<html lang>` is set to `"ja"` if the title or headings contain Hiragana/Katakana (`U+3040..U+30FF`), else `"en"`. Locks `color-scheme: light` and includes `forced-colors: active` and `prefers-reduced-motion`.
-- **Related ADRs table:** Combines `supersedes`, `depends-on`, body `[[NNNNNN]]` refs, and descriptions from a `Related` section into one row per ID, keeping the strongest relation (`supersedes` > `depends-on` > `mentioned`) and sorting by relation, then Unicode scalar. References in the text show the bare ID and link to its row.
-- **Strict `<meta>` CSP:** Single static `<style>` block; first child of `<head>` is:
-  `default-src 'none'; script-src 'none'; object-src 'none'; img-src 'none'; base-uri 'none'; form-action 'none'; style-src-elem 'sha256-<base64>'; style-src-attr 'none';`
-  Raw HTML is escaped as text, `javascript:`/`data:`/`vbscript:` links are neutralized, external links add `rel="noopener noreferrer"`, and no `style="..."` or `url(#...)` attributes are emitted.
-- **Core WASM ABI:** Zero host imports. Five exports: `memory`, `alloc`, `dealloc`, `compile_utf8(ptr, len, flags)`, and `compile_utf8_with_config(doc_ptr, doc_len, cfg_ptr, cfg_len, flags)` (`cfg_len == 0` uses default Profile A). Both return an 8-byte little-endian envelope `[status: u32, payload_len: u32, payload: utf8]` (`0` = HTML5, `1` = sorted JSON diagnostics). Invalid UTF-8, bad bounds, inputs over 4 MiB, and unknown flag bits return diagnostics instead of trapping.
-- **Exit codes (`cli.mjs` / `runner.wat`):** `0` = compiled HTML5 on `stdout`; `1` = validation/ABI JSON diagnostics on `stdout`; `2` = CLI usage, env-var, or host error (`stderr` on `cli.mjs`).
+````markdown
+```ev-tree
+title: Compiler Pipeline
+children:
+  - label: Validate
+    children: [YAML, Markdown]
+  - label: Render
+    note: No JavaScript
+```
+````
 
-## Repository map
+<details>
+<summary>All keys and limits</summary>
+
+| Block | Required | Optional | Limits |
+|---|---|---|---|
+| `ev-compare` | `options` (2 or more, `key: label`), `criteria`, `verdict` (one of the option keys) | | One rating per option in every criterion; criterion names must be unique |
+| `ev-flow` | `title`, `steps` (`id`, `label`) | Per step: `note`, `lane`, `kind` (`step`, `gate`, `start`, `end`), `zone` (`neutral`, `reversible`, `gate`, `irreversible`). For the block: `lanes` (`id`, `label`), `edges` (`from`, `to`, `label`) | 32 steps, 8 lanes, 64 edges. Without `edges`, steps run in order; `edges: []` means no connections |
+| `ev-metrics` | `title`, and `breakdown` or `bars` or both | `unit`, `threshold` (`value`, `label`; needs `bars`). `breakdown` items: `label`, `value`, `tone`. `bars` items: `label`, `value` or `min` and `max`, `note`, `tone`. `tone`: `ok`, `warn`, `danger`, `accent`, `neutral` | 16 breakdown items, 32 bars. Numbers from 0 to 1,000,000,000 with up to 3 decimals; no negatives or exponents |
+| `ev-tree` | `title`, `children` | Per node: a plain label, or `label` with `note` and `children` | Drawn as a diagram when it has 15 nodes or fewer, counting the title, at most 4 levels below the title, and short labels; otherwise as an indented list |
+
+A flow of 2 to 6 steps runs across the page when there is room, and down the page otherwise. A labelled edge, or one that skips a step, is written out as `Next: ...`. A threshold far beyond the bars is written out and marked `beyond this scale`.
+
+</details>
+
+## When an ADR does not compile
+
+The compiler prints every problem it found as JSON, with its position, and produces no HTML. The real output is on one line:
+
+```json
+[
+  {
+    "code": "E_FM_INVALID_DATE",
+    "plane": "plane1",
+    "line": 3,
+    "col": 7,
+    "message": "Frontmatter 'date' must be a valid Gregorian calendar date in YYYY-MM-DD format (got '2026-02-30')"
+  }
+]
+```
+
+| Exit code | Meaning |
+|---|---|
+| `0` | HTML is on `stdout` |
+| `1` | The ADR has errors; the JSON is on `stdout` |
+| `2` | Wrong options, or the host failed; see `stderr` |
+
+## Using it elsewhere
+
+### Command line options
+
+| Option | Effect |
+|---|---|
+| `--wasm <path>` | The compiled `.wasm` file (required) |
+| `--config <path>` | A `docdag.yaml` with your repository's rules |
+| `--expand-all` | Open every collapsed list, for archiving |
+| `--flags <int>` | Raw flag bits; `1` is the same as `--expand-all` |
+| `--version` | Print the version |
+
+### JavaScript
+
+```js
+import { loadErgoViz } from "./hosts/js/ergoviz-wasm.mjs";
+
+const ergoviz = await loadErgoViz(await fetch("./wasm_abi.wasm"));
+const result = ergoviz.compile(markdownText, {
+  expandAll: false,
+  configYaml: docdagYamlText, // optional
+});
+
+if (result.ok) {
+  console.log(result.html);
+} else {
+  console.error(result.diagnostics);
+}
+```
+
+`loadErgoViz` accepts a `Response`, `Uint8Array`, `ArrayBuffer`, or `WebAssembly.Module`.
+
+### Wasmtime
+
+```bash
+WASM=_build/wasm/release/build/wasm_abi/wasm_abi.wasm
+wasmtime run --preload ergoviz="$WASM" hosts/wasmtime/runner.wat \
+  < fixtures/readme-sample-adr.md > /tmp/sample.html
+```
+
+The runner needs no file access. To open every collapsed list, add `--env ERGOVIZ_FLAGS=1`. To pass a `docdag.yaml`, put it before the ADR on `stdin` and give its length in bytes:
+
+```bash
+CONFIG_LENGTH=$(wc -c < docdag.yaml | tr -d ' ')
+cat docdag.yaml fixtures/readme-sample-adr.md | wasmtime run --preload ergoviz="$WASM" \
+  --env "ERGOVIZ_CONFIG_LEN=${CONFIG_LENGTH}" hosts/wasmtime/runner.wat > /tmp/sample.html
+```
+
+### Other ADR formats
+
+If your repository uses other section names, statuses, or ID lengths, pass its `docdag.yaml`. ErgoViz then checks ADRs against that file's `id_width`, `status_values`, `fields`, `edges`, and `sections`.
+
+## Technical reference
+
+<details>
+<summary>How the page is laid out</summary>
+
+- Sections appear in this order: `Decision`, `Alternatives`, `Consequences`, `Context`, `Evidence`, other headings, `Status`, `Related ADRs`. For an ADR that is no longer in force, `Status` comes first.
+- `Status` and `Date` sections that only repeat the frontmatter are left out, because the header already shows them.
+- The section index stays in view on wide screens. Browsers that support `:target-current` highlight the current section; others show the same links without the highlight.
+- The header lists up to three revisit conditions and three unknowns, with the number of any others.
+- When the recommended option rates highest on every criterion but no drawbacks are recorded, the header points that out.
+- The related ADRs table has one row per ID and shows the strongest relation: `supersedes`, then `depends-on`, then `mentioned`.
+- The page language is `ja` if the title or a heading contains hiragana or katakana, otherwise `en`.
+- The page is always light. It supports high-contrast mode, reduced motion, and printing.
+
+</details>
+
+<details>
+<summary>Security</summary>
+
+The first element in `<head>` is a content security policy that allows nothing except the page's own stylesheet, identified by its hash:
 
 ```text
-moon.mod               # Root MoonBit manifest (source = "src", preferred_target = "wasm")
-docdag.yaml            # DocDag v0.9 schema and graph rules for docs/ADR/
-src/
-  ir/                  # DocumentIR, CorpusSchema, RenderOptions, Diagnostic, JSON serializer
-  yaml/                # Strict YAML subset parser with line/col spans
-  markdown/            # ADR-scoped Markdown parser (nested list tables, ev-* fences, [[NNNNNN]])
-  validate/            # Layer 1 Two-Plane validator (Profile A, docdag.yaml, slots, ev-* blocks)
-  outline/             # Pure structure extraction: leads, slots, options, section order, related ADRs
-  crypto/              # FIPS 180-4 SHA-256 and Base64 for CSP <style> hashing
-  layout/              # UAX #11 width, title size steps, Reingold-Tilford tree, and metrics scales
-  render/              # Layer 2 Zero-JS single-document HTML5/CSS/SVG emitter and strict <meta> CSP
-  compiler/            # Top-level pipeline: parse_and_validate, render_html, compile, compile_with_config
-  wasm_abi/            # Core WASM linear-memory ABI (5 exports, 0 imports)
-hosts/
-  js/                  # ESM wrapper (ergoviz-wasm.mjs) and Node.js CLI (cli.mjs)
-  wasmtime/            # WASI Preview 1 WAT runner (runner.wat)
-scripts/               # Stdlib Python agent harness (harness/) and lint runner (lint/run.sh)
-tests/                 # Pytest suites for harness checks and Node.js/Wasmtime parity & security
-fixtures/              # Synthetic sample ADR fixtures (including readme-sample-adr.md)
-docs/ADR/              # Architecture Decision Records (000001-000013, queried via docdag)
-CHANGELOG.md           # Keep a Changelog history (version sections must match moon.mod)
-RELEASING.md           # Tag-push and workflow_dispatch release paths
+default-src 'none'; script-src 'none'; object-src 'none'; img-src 'none'; base-uri 'none';
+form-action 'none'; style-src-elem 'sha256-<base64>'; style-src-attr 'none';
 ```
+
+Raw HTML in the ADR is shown as text. Links with `javascript:`, `data:`, or `vbscript:` are disabled, and external links get `rel="noopener noreferrer"`. Images are not supported; the only graphics are SVGs the compiler draws.
+
+</details>
+
+<details>
+<summary>WebAssembly interface</summary>
+
+The module imports nothing from the host and exports five names: `memory`, `alloc`, `dealloc`, `compile_utf8(ptr, len, flags)`, and `compile_utf8_with_config(doc_ptr, doc_len, cfg_ptr, cfg_len, flags)`. A `cfg_len` of 0 uses the default rules.
+
+Both compile functions return a pointer to `[status: u32, payload_len: u32, payload: utf8]` in little-endian order. Status `0` means the payload is HTML, and `1` means it is JSON diagnostics. Invalid UTF-8, bad bounds, unknown flags, and input over 4 MiB return diagnostics instead of trapping.
+
+In JavaScript, the object returned by `loadErgoViz` also has `compileRawBytes` and `compileRawBytesWithConfig`, which take and return bytes.
+
+</details>
 
 ## Development
 
-Requires `moon`, `node`, `wasmtime`, `docdag`, and `pytest`. Run from the repository root:
+You need `moon`, `node`, `wasmtime`, [`docdag`](https://github.com/Kaikei-e/DocDag), and `pytest`.
 
 ```bash
-moon fmt --check
-moon check --target wasm --deny-warn
 moon test --target wasm
 python3 -m pytest -q tests
 ./scripts/lint/run.sh repo
-docdag validate --immutable-since origin/main
-docdag lint --strict
 ```
 
-Package version lives only in `moon.mod`. See [RELEASING.md](RELEASING.md) for cutting a GitHub Release and [CHANGELOG.md](CHANGELOG.md) for released notes.
+| Path | Contents |
+|---|---|
+| `src/yaml`, `src/markdown` | Parsers |
+| `src/validate` | Checks that can stop the build |
+| `src/outline` | Finds options, consequences, and references in the parsed text |
+| `src/layout` | Text widths, tree positions, and bar scales |
+| `src/render` | HTML, CSS, and SVG output |
+| `src/ir`, `src/crypto`, `src/compiler`, `src/wasm_abi` | Shared types, hashing, the pipeline, and the WebAssembly interface |
+| `hosts/` | Node.js and Wasmtime runners |
+| `tests/` | Tests that run the compiled file in both hosts |
+| `docs/ADR/` | Design decisions, written in Japanese |
 
-## ADRs
-
-| ADR | Summary | Status | Affected Components |
-|---|---|---|---|
-| [000001](docs/ADR/000001.md) | DocDag ADR graph validation and shared 3-agent harness | `accepted` | `harness`, `docs`, `ci`, `repo-wide` |
-| [000002](docs/ADR/000002.md) | Extend `docdag.yaml` and harness for the MoonBit compiler workspace | `accepted` | `harness`, `docs`, `tooling` |
-| [000003](docs/ADR/000003.md) | Single DocDag ADR compiler scope and Two-Plane verification contract | `accepted` | `compiler`, `docs` |
-| [000004](docs/ADR/000004.md) | Profile A input mapping, strict `ev-*` grammar, and zero-dependency parsers | `accepted` | `compiler` |
-| [000005](docs/ADR/000005.md) | MoonBit linear WASM target, determinism rules, and minimal Core WASM UTF-8 ABI | `accepted` | `compiler`, `tooling` |
-| [000006](docs/ADR/000006.md) | Single self-contained Zero-JS HTML/CSS/SVG output contract and strict `<meta>` CSP | `accepted` | `compiler` |
-| [000007](docs/ADR/000007.md) | Core WASM UTF-8 envelope format and `flags` bitmask contract | `accepted` | `compiler`, `tooling` |
-| [000008](docs/ADR/000008.md) | Multi-repository ADR support via `docdag.yaml` schema injection and WASM ABI extension | `accepted` | `compiler`, `tooling` |
-| [000009](docs/ADR/000009.md) | Zero-JS 5-lens console UI, allowlisted slot extraction, nested list tables, and `ev-flow` / `ev-metrics` blocks | `accepted` | `compiler`, `docs` |
-| [000010](docs/ADR/000010.md) | v0.1.0 release versioning SoT, CHANGELOG, and tag / workflow_dispatch release CI | `accepted` | `ci`, `tooling`, `docs`, `harness` |
-| [000011](docs/ADR/000011.md) | Light-only deep-forest header and crisp white workpane color contract | `accepted` | `compiler`, `docs` |
-| [000012](docs/ADR/000012.md) | Structure extraction from explicit Markdown (bold leads, options, slots, related ADRs) | `accepted` | `compiler` |
-| [000013](docs/ADR/000013.md) | Single continuous document with the ADR's own decision node as header, replacing the 5 lenses | `accepted` | `compiler`, `docs` |
-
-## Limitations
-
-- Single-document scope only: referenced `[[NNNNNN]]` IDs are checked for digit width, not existence in the repository.
-- Input size is capped at 4 MiB (`4_194_304` UTF-16 code units).
-- `img-src 'none'` forbids external and `data:` raster images; only compiler-generated inline SVGs are rendered.
-- `ev-metrics` accepts non-negative decimals up to `1_000_000_000` with at most 3 fractional digits; negative values and scientific notation are rejected.
-- Current-section highlighting in the index uses `:target-current`; browsers without it show the same links without the highlight.
+The compiler uses only MoonBit's core library. A design change starts with an ADR; [ADR-000013](docs/ADR/000013.md) describes the current page, and `docdag query --binding` lists every decision in force. To publish a version, see [RELEASING.md](RELEASING.md).
 
 ## License
 
