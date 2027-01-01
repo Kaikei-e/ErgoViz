@@ -1075,7 +1075,9 @@ pub fn parse_markdown(
   body : String,
   base_line~ : Int32 = 1,
   id_width~ : Int32 = 6,
+  lenient_refs~ : Bool = false,
 ) -> ParsedMarkdown {
+  ignore(lenient_refs)
   let lines = split_normalized_lines(body)
   let total = lines.length()
   let blocks : Array[RawBlock] = []
@@ -1208,6 +1210,7 @@ pub fn parse_markdown(
   {
     blocks,
     adr_refs: dedup_sort_strings(state.refs),
+    literal_refs: [],
     invalid_adr_refs: state.invalid_refs,
     unclosed_fence: state.unclosed_fence,
   }

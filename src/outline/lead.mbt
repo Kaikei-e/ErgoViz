@@ -92,6 +92,10 @@ fn write_inline_plain_text(buf : StringBuilder, item : @ir.Inline) -> Unit {
       buf.write_string(id)
       buf.write_string("]]")
     }
+    @ir.Inline::LabeledAdrRef(id~, label~) => {
+      ignore(id)
+      buf.write_string(label)
+    }
   }
 }
 
@@ -157,6 +161,16 @@ fn can_cut_inlines_at(inlines : Array[@ir.Inline], target : Int32) -> Bool {
           }
           pos += n
         }
+        @ir.Inline::LabeledAdrRef(id~, label~) => {
+          ignore(id)
+          let n = to_chars(label).length()
+          if target < pos + n {
+            done = true
+            allowed = false
+            return
+          }
+          pos += n
+        }
         @ir.Inline::Strong(children) | @ir.Inline::Emphasis(children) =>
           walk(children)
         @ir.Inline::Link(text~, url~) => {
@@ -212,6 +226,16 @@ fn take_inlines_prefix_chars(
         }
         @ir.Inline::AdrRef(id) => {
           let n = to_chars(id).length() + 4
+          if n <= rem {
+            out.push(item)
+            rem -= n
+          } else {
+            rem = 0
+          }
+        }
+        @ir.Inline::LabeledAdrRef(id~, label~) => {
+          ignore(id)
+          let n = to_chars(label).length()
           if n <= rem {
             out.push(item)
             rem -= n
@@ -282,6 +306,16 @@ fn drop_inlines_prefix_chars(
         }
         @ir.Inline::AdrRef(id) => {
           let n = to_chars(id).length() + 4
+          if n <= to_drop {
+            to_drop -= n
+          } else {
+            out.push(item)
+            to_drop = 0
+          }
+        }
+        @ir.Inline::LabeledAdrRef(id~, label~) => {
+          ignore(id)
+          let n = to_chars(label).length()
           if n <= to_drop {
             to_drop -= n
           } else {

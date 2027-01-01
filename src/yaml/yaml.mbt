@@ -872,9 +872,11 @@ pub fn parse_yaml(
   input : String,
   base_line? : Int32,
   base_col? : Int32,
+  allow_flow_mappings? : Bool,
 ) -> Result[YamlNode, Array[YamlError]] {
   let base_line = base_line.unwrap_or(1)
   let base_col = base_col.unwrap_or(1)
+  ignore(allow_flow_mappings.unwrap_or(false))
   let parser : Parser = {
     lines: split_lines(input, base_line),
     pos: 0,

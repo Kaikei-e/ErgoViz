@@ -975,3 +975,486 @@ test "hostile and adversarial inputs never panic" {
     let _ = @yaml.parse_yaml(corpus[i])
   }
 }
+
+///|
+test "parse flow mappings empty, scalar pairs, quoted keys, and trailing comments" {
+  guard @yaml.parse_yaml("{}", allow_flow_mappings=true) is Ok(empty_top) else {
+    fail("expected Ok for top-level {}")
+  }
+  assert_eq(empty_top, { value: Mapping([]), span: { line: 1, col: 1, }, })
+
+  guard @yaml.parse_yaml("{  }", allow_flow_mappings=true) is Ok(spaced_top) else {
+    fail("expected Ok for top-level {  }")
+  }
+  assert_eq(spaced_top, { value: Mapping([]), span: { line: 1, col: 1, }, })
+
+  guard @yaml.parse_yaml("m: {}", allow_flow_mappings=true) is Ok(empty_val) else {
+    fail("expected Ok for m: {}")
+  }
+  guard empty_val.value is Mapping(empty_val_kvs) else {
+    fail("expected Mapping")
+  }
+  assert_eq(empty_val_kvs.length(), 1)
+  assert_eq(empty_val_kvs[0].key, "m")
+  assert_eq(empty_val_kvs[0].value, Mapping([]))
+  assert_eq(empty_val_kvs[0].value_span, { line: 1, col: 4, })
+
+  let pairs_input = "{key: value, k2: 'v, } : '}"
+  guard @yaml.parse_yaml(pairs_input, allow_flow_mappings=true)
+    is Ok(pairs_node) else {
+    fail("expected Ok for flow pairs")
+  }
+  guard pairs_node.value is Mapping(pairs) else { fail("expected Mapping") }
+  assert_eq(pairs.length(), 2)
+  assert_eq(pairs[0].key, "key")
+  assert_eq(pairs[0].value, Scalar("value"))
+  assert_eq(pairs[1].key, "k2")
+  assert_eq(pairs[1].value, Scalar("v, } : "))
+
+  let quoted_input = "{\"a\": 1, 'b': 2, \"c: d, }\": \"e, } : f\", 'g''h': \"i\\\"j\"}"
+  guard @yaml.parse_yaml(quoted_input, allow_flow_mappings=true)
+    is Ok(quoted_node) else {
+    fail("expected Ok for quoted flow keys")
+  }
+  guard quoted_node.value is Mapping(q_kvs) else { fail("expected Mapping") }
+  assert_eq(q_kvs.length(), 4)
+  assert_eq(q_kvs[0].key, "a")
+  assert_eq(q_kvs[0].value, Scalar("1"))
+  assert_eq(q_kvs[1].key, "b")
+  assert_eq(q_kvs[1].value, Scalar("2"))
+  assert_eq(q_kvs[2].key, "c: d, }")
+  assert_eq(q_kvs[2].value, Scalar("e, } : f"))
+  assert_eq(q_kvs[3].key, "g'h")
+  assert_eq(q_kvs[3].value, Scalar("i\"j"))
+
+  guard @yaml.parse_yaml("a: {k: v} # note", allow_flow_mappings=true)
+    is Ok(comment_val) else {
+    fail("expected Ok for trailing comment after flow mapping value")
+  }
+  guard comment_val.value is Mapping(cv_kvs) else { fail("expected Mapping") }
+  assert_eq(cv_kvs.length(), 1)
+  guard cv_kvs[0].value is Mapping(cv_inner) else {
+    fail("expected inner Mapping")
+  }
+  assert_eq(cv_inner.length(), 1)
+  assert_eq(cv_inner[0].key, "k")
+  assert_eq(cv_inner[0].value, Scalar("v"))
+
+  guard @yaml.parse_yaml("{k: v} # note", allow_flow_mappings=true)
+    is Ok(comment_top) else {
+    fail("expected Ok for trailing comment after top-level flow mapping")
+  }
+  guard comment_top.value is Mapping(ct_kvs) else { fail("expected Mapping") }
+  assert_eq(ct_kvs.length(), 1)
+  assert_eq(ct_kvs[0].key, "k")
+  assert_eq(ct_kvs[0].value, Scalar("v"))
+}
+
+///|
+test "parse nested flow mappings and flow sequences in both directions" {
+  guard @yaml.parse_yaml("{a: [b, c]}", allow_flow_mappings=true)
+    is Ok(seq_in_map) else {
+    fail("expected Ok for {a: [b, c]}")
+  }
+  guard seq_in_map.value is Mapping(sim_kvs) else { fail("expected Mapping") }
+  assert_eq(sim_kvs.length(), 1)
+  assert_eq(sim_kvs[0].key, "a")
+  guard sim_kvs[0].value is Sequence(sim_items) else {
+    fail("expected Sequence")
+  }
+  assert_eq(sim_items.length(), 2)
+  assert_eq(sim_items[0].value, Scalar("b"))
+  assert_eq(sim_items[1].value, Scalar("c"))
+
+  guard @yaml.parse_yaml("[{a: b}, c]", allow_flow_mappings=true)
+    is Ok(map_in_seq) else {
+    fail("expected Ok for [{a: b}, c]")
+  }
+  guard map_in_seq.value is Sequence(mis_items) else {
+    fail("expected Sequence")
+  }
+  assert_eq(mis_items.length(), 2)
+  guard mis_items[0].value is Mapping(mis_inner) else {
+    fail("expected Mapping")
+  }
+  assert_eq(mis_inner.length(), 1)
+  assert_eq(mis_inner[0].key, "a")
+  assert_eq(mis_inner[0].value, Scalar("b"))
+  assert_eq(mis_items[1].value, Scalar("c"))
+
+  guard @yaml.parse_yaml("{a: {b: true}}", allow_flow_mappings=true)
+    is Ok(map_in_map) else {
+    fail("expected Ok for {a: {b: true}}")
+  }
+  guard map_in_map.value is Mapping(mim_kvs) else { fail("expected Mapping") }
+  guard mim_kvs[0].value is Mapping(mim_inner) else {
+    fail("expected inner Mapping")
+  }
+  assert_eq(mim_inner[0].key, "b")
+  assert_eq(mim_inner[0].value, Scalar("true"))
+
+  let block_mixed =
+    #|items:
+    #|  - {a: [1, 2], b: {c: 3}}
+    #|  - {a: 1}
+  guard @yaml.parse_yaml(block_mixed, allow_flow_mappings=true)
+    is Ok(mixed_node) else {
+    fail("expected Ok for block sequence of flow mappings")
+  }
+  guard mixed_node.value is Mapping(m_kvs) else { fail("expected Mapping") }
+  guard m_kvs[0].value is Sequence(m_items) else { fail("expected Sequence") }
+  assert_eq(m_items.length(), 2)
+  guard m_items[0].value is Mapping(item0) else { fail("expected Mapping") }
+  assert_eq(item0.length(), 2)
+  guard item0[0].value is Sequence(item0_a) else { fail("expected Sequence") }
+  assert_eq(item0_a.length(), 2)
+  assert_eq(item0_a[0].value, Scalar("1"))
+  assert_eq(item0_a[1].value, Scalar("2"))
+  guard item0[1].value is Mapping(item0_b) else { fail("expected Mapping") }
+  assert_eq(item0_b[0].key, "c")
+  assert_eq(item0_b[0].value, Scalar("3"))
+}
+
+///|
+test "parse flow mapping exact AST spans" {
+  let input = "m: {a: 1, \"b\": [x, {c: '2'}]}"
+  guard @yaml.parse_yaml(input, allow_flow_mappings=true) is Ok(root) else {
+    fail("expected Ok")
+  }
+  assert_eq(root.span, { line: 1, col: 1, })
+  guard root.value is Mapping(top) else { fail("expected Mapping") }
+  assert_eq(top.length(), 1)
+  assert_eq(top[0].key, "m")
+  assert_eq(top[0].key_span, { line: 1, col: 1, })
+  assert_eq(top[0].value_span, { line: 1, col: 4, })
+  guard top[0].value is Mapping(inner) else { fail("expected inner Mapping") }
+  assert_eq(inner.length(), 2)
+  assert_eq(inner[0].key, "a")
+  assert_eq(inner[0].key_span, { line: 1, col: 5, })
+  assert_eq(inner[0].value, Scalar("1"))
+  assert_eq(inner[0].value_span, { line: 1, col: 8, })
+  assert_eq(inner[1].key, "b")
+  assert_eq(inner[1].key_span, { line: 1, col: 11, })
+  assert_eq(inner[1].value_span, { line: 1, col: 16, })
+  guard inner[1].value is Sequence(seq) else { fail("expected Sequence") }
+  assert_eq(seq.length(), 2)
+  assert_eq(seq[0], { value: Scalar("x"), span: { line: 1, col: 17, }, })
+  assert_eq(seq[1].span, { line: 1, col: 20, })
+  guard seq[1].value is Mapping(deep) else { fail("expected deep Mapping") }
+  assert_eq(deep.length(), 1)
+  assert_eq(deep[0].key, "c")
+  assert_eq(deep[0].key_span, { line: 1, col: 21, })
+  assert_eq(deep[0].value, Scalar("2"))
+  assert_eq(deep[0].value_span, { line: 1, col: 24, })
+}
+
+///|
+test "reject unclosed flow mappings at line end or before comment" {
+  assert_err_code(
+    @yaml.parse_yaml("a: {", allow_flow_mappings=true),
+    "E_YAML_UNCLOSED_MAPPING",
+    expected_line=1,
+    expected_col=4,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{k: 1", allow_flow_mappings=true),
+    "E_YAML_UNCLOSED_MAPPING",
+    expected_line=1,
+    expected_col=1,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("a: {k: 1,\n  k2: 2}", allow_flow_mappings=true),
+    "E_YAML_UNCLOSED_MAPPING",
+    expected_line=1,
+    expected_col=4,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("a: { # }", allow_flow_mappings=true),
+    "E_YAML_UNCLOSED_MAPPING",
+    expected_line=1,
+    expected_col=4,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("a: {k: 1 # }", allow_flow_mappings=true),
+    "E_YAML_UNCLOSED_MAPPING",
+    expected_line=1,
+    expected_col=4,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("a: {k: 1, # }", allow_flow_mappings=true),
+    "E_YAML_UNCLOSED_MAPPING",
+    expected_line=1,
+    expected_col=4,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("a: {k: [1, 2", allow_flow_mappings=true),
+    "E_YAML_UNCLOSED_SEQUENCE",
+    expected_line=1,
+    expected_col=8,
+  )
+}
+
+///|
+test "reject malformed flow mapping syntax with exact spans" {
+  // Trailing comma
+  assert_err_code(
+    @yaml.parse_yaml("{a: 1,}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=7,
+  )
+  // Leading comma
+  assert_err_code(
+    @yaml.parse_yaml("{, a: 1}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=2,
+  )
+  // Double comma
+  assert_err_code(
+    @yaml.parse_yaml("{a: 1, , b: 2}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=8,
+  )
+  // Omitted values in the three forms
+  assert_err_code(
+    @yaml.parse_yaml("{a}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=3,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{a: }", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=5,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{a: , b: 1}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=5,
+  )
+  // Missing space after colon for plain and quoted keys
+  assert_err_code(
+    @yaml.parse_yaml("{a:1}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=3,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{\"a\":1}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=5,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{'a':1}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=5,
+  )
+  // Empty key
+  assert_err_code(
+    @yaml.parse_yaml("{: a}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=2,
+  )
+  // Missing comma between pairs
+  assert_err_code(
+    @yaml.parse_yaml("{a: \"1\" b: 2}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=9,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{a: [1] b: 2}", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=9,
+  )
+  // Trailing content after closing brace
+  assert_err_code(
+    @yaml.parse_yaml("a: {k: v} trailing", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=11,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{k: v} trailing", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=8,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("a: {k: v}#notcomment", allow_flow_mappings=true),
+    "E_YAML_SYNTAX",
+    expected_line=1,
+    expected_col=10,
+  )
+}
+
+///|
+test "reject duplicate keys and forbidden features inside flow mappings" {
+  // Duplicate key
+  assert_err_code(
+    @yaml.parse_yaml("{a: 1, a: 2}", allow_flow_mappings=true),
+    "E_YAML_DUPLICATE_KEY",
+    expected_line=1,
+    expected_col=8,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{a: 1, \"a\": 2}", allow_flow_mappings=true),
+    "E_YAML_DUPLICATE_KEY",
+    expected_line=1,
+    expected_col=8,
+  )
+  // Merge key <<
+  assert_err_code(
+    @yaml.parse_yaml("{<<: base}", allow_flow_mappings=true),
+    "E_YAML_FORBIDDEN_FEATURE",
+    expected_line=1,
+    expected_col=2,
+  )
+  // Anchor
+  assert_err_code(
+    @yaml.parse_yaml("{a: &anc 1}", allow_flow_mappings=true),
+    "E_YAML_FORBIDDEN_FEATURE",
+    expected_line=1,
+    expected_col=5,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{&k a: 1}", allow_flow_mappings=true),
+    "E_YAML_FORBIDDEN_FEATURE",
+    expected_line=1,
+    expected_col=2,
+  )
+  // Alias
+  assert_err_code(
+    @yaml.parse_yaml("{a: *anc}", allow_flow_mappings=true),
+    "E_YAML_FORBIDDEN_FEATURE",
+    expected_line=1,
+    expected_col=5,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{*anc: 1}", allow_flow_mappings=true),
+    "E_YAML_FORBIDDEN_FEATURE",
+    expected_line=1,
+    expected_col=2,
+  )
+  // Tag
+  assert_err_code(
+    @yaml.parse_yaml("{a: !!str x}", allow_flow_mappings=true),
+    "E_YAML_FORBIDDEN_FEATURE",
+    expected_line=1,
+    expected_col=5,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{a: !custom x}", allow_flow_mappings=true),
+    "E_YAML_FORBIDDEN_FEATURE",
+    expected_line=1,
+    expected_col=5,
+  )
+  assert_err_code(
+    @yaml.parse_yaml("{!!str a: 1}", allow_flow_mappings=true),
+    "E_YAML_FORBIDDEN_FEATURE",
+    expected_line=1,
+    expected_col=2,
+  )
+}
+
+///|
+test "accept 64 mixed flow levels and reject 65 with E_YAML_DEPTH_LIMIT" {
+  let sb_ok = StringBuilder()
+  for i = 0; i < 64; i = i + 1 {
+    if i % 2 == 0 {
+      sb_ok.write_string("{k: ")
+    } else {
+      sb_ok.write_char('[')
+    }
+  }
+  sb_ok.write_char('1')
+  for i = 63; i >= 0; i = i - 1 {
+    if i % 2 == 0 {
+      sb_ok.write_char('}')
+    } else {
+      sb_ok.write_char(']')
+    }
+  }
+  guard @yaml.parse_yaml(sb_ok.to_string(), allow_flow_mappings=true) is Ok(_) else {
+    fail("expected 64 mixed nested flow levels to be accepted")
+  }
+
+  let sb_too_deep = StringBuilder()
+  for i = 0; i < 65; i = i + 1 {
+    if i % 2 == 0 {
+      sb_too_deep.write_string("{k: ")
+    } else {
+      sb_too_deep.write_char('[')
+    }
+  }
+  sb_too_deep.write_char('1')
+  for i = 64; i >= 0; i = i - 1 {
+    if i % 2 == 0 {
+      sb_too_deep.write_char('}')
+    } else {
+      sb_too_deep.write_char(']')
+    }
+  }
+  assert_err_code(
+    @yaml.parse_yaml(sb_too_deep.to_string(), allow_flow_mappings=true),
+    "E_YAML_DEPTH_LIMIT",
+  )
+}
+
+///|
+test "parse 20000 flow mapping entries on one line in linear time" {
+  let sb = StringBuilder(capacity=250_000)
+  sb.write_char('{')
+  for i = 0; i < 20_000; i = i + 1 {
+    if i > 0 {
+      sb.write_string(", ")
+    }
+    sb.write_string("k")
+    sb.write_string(i.to_string())
+    sb.write_string(": v")
+  }
+  sb.write_char('}')
+  guard @yaml.parse_yaml(sb.to_string(), allow_flow_mappings=true) is Ok(root) else {
+    fail("expected Ok for 20000 flow entries")
+  }
+  guard root.value is Mapping(entries) else { fail("expected Mapping") }
+  assert_eq(entries.length(), 20_000)
+  assert_eq(entries[0].key, "k0")
+  assert_eq(entries[0].value, Scalar("v"))
+  assert_eq(entries[19_999].key, "k19999")
+  assert_eq(entries[19_999].value, Scalar("v"))
+}
+
+///|
+test "flow mappings remain rejected by default and when allow_flow_mappings is false" {
+  let cases : Array[(String, Int32, Int32)] = [
+    ("a: {x: 1}", 1, 4),
+    ("a: {}", 1, 4),
+    ("{a: 1}", 1, 1),
+    ("- {label: A}", 1, 3),
+    ("a: [{x: 1}]", 1, 5),
+  ]
+  for i = 0; i < cases.length(); i = i + 1 {
+    let (input, line, col) = cases[i]
+    assert_err_code(
+      @yaml.parse_yaml(input),
+      "E_YAML_FORBIDDEN_FEATURE",
+      expected_line=line,
+      expected_col=col,
+    )
+    assert_err_code(
+      @yaml.parse_yaml(input, allow_flow_mappings=false),
+      "E_YAML_FORBIDDEN_FEATURE",
+      expected_line=line,
+      expected_col=col,
+    )
+  }
+}

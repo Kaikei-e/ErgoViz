@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn parse_yaml(String, base_line? : Int32, base_col? : Int32) -> Result[YamlNode, Array[YamlError]]
+pub fn parse_yaml(String, base_line? : Int32, base_col? : Int32, allow_flow_mappings? : Bool) -> Result[YamlNode, Array[YamlError]]
 
 // Errors
 

@@ -7,8 +7,18 @@ fn doc_frontmatter(
   tags~ : Array[String] = [],
   depends_on~ : Array[String] = [],
   supersedes~ : Array[String] = [],
+  extra_fields~ : Array[@ir.ExtraField] = [],
 ) -> @ir.Frontmatter {
-  { title, date, status, affected_components, tags, depends_on, supersedes, }
+  {
+    title,
+    date,
+    status,
+    affected_components,
+    tags,
+    depends_on,
+    supersedes,
+    extra_fields,
+  }
 }
 
 ///|
@@ -2113,4 +2123,285 @@ test "document renders ev-foot tags footer inside main only when tags exist" {
   let no_tags_body = body_of(no_tags_html)
   assert_false(no_tags_body.contains("ev-foot"))
   assert_false(no_tags_body.contains("<footer"))
+}
+
+///|
+test "document Other frontmatter renders exact markup for Scalar, empty Scalar, Items, empty Items, and Raw in order" {
+  let doc = minimal_doc(
+    frontmatter=doc_frontmatter(extra_fields=[
+      { key: "owner", value: @ir.ExtraValue::Scalar("platform"), },
+      { key: "blank", value: @ir.ExtraValue::Scalar(""), },
+      { key: "amends", value: @ir.ExtraValue::Items(["000001", "000002"]), },
+      { key: "empty_items", value: @ir.ExtraValue::Items([]), },
+      {
+        key: "contacts",
+        value: @ir.ExtraValue::Raw("  - name: Aoi\n    role: lead"),
+      },
+    ]),
+    sections=[
+      doc_section(@ir.SectionKind::Decision, "Decision", [doc_p("Dec.")]),
+    ],
+  )
+  let html = @render.render_html(doc, @ir.RenderOptions::default())
+  assert_no_forbidden_patterns(html)
+  let body = body_of(html)
+  doc_assert_all_internal_links_resolve(body)
+
+  let expected_section = "<section class=\"ev-section\"><h2 class=\"ev-section-title\" id=\"ev-other-frontmatter\">Other frontmatter</h2><ul class=\"ev-list ev-lead-list\">" +
+    "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>owner</strong></div><div class=\"ev-lead-val\"><p class=\"ev-paragraph\">platform</p></div></li>" +
+    "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>blank</strong></div><div class=\"ev-lead-val\"></div></li>" +
+    "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>amends</strong></div><div class=\"ev-lead-val\"><p class=\"ev-paragraph\"><code class=\"ev-inline-code\">000001</code>, <code class=\"ev-inline-code\">000002</code></p></div></li>" +
+    "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>empty_items</strong></div><div class=\"ev-lead-val\"></div></li>" +
+    "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>contacts</strong></div><div class=\"ev-lead-val\"><pre class=\"ev-code-block\"><code>  - name: Aoi\n    role: lead</code></pre></div></li>" +
+    "</ul></section>"
+  assert_true(body.contains(expected_section))
+}
+
+///|
+test "document Other frontmatter appears after last ordinary section and generated Related ADRs, before Tags footer, with resolving last index entry" {
+  let doc = minimal_doc(
+    frontmatter=doc_frontmatter(depends_on=["000003"], tags=["html", "csp"], extra_fields=[
+      { key: "owner", value: @ir.ExtraValue::Scalar("platform"), },
+    ]),
+    sections=[
+      doc_section(@ir.SectionKind::Decision, "Decision", [doc_p("Dec.")]),
+      doc_section(@ir.SectionKind::Context, "Context", [doc_p("Ctx.")]),
+    ],
+  )
+  let html = @render.render_html(doc, @ir.RenderOptions::default())
+  assert_no_forbidden_patterns(html)
+  let body = body_of(html)
+  doc_assert_all_internal_links_resolve(body)
+
+  let main = doc_extract_main(body)
+  let p_ctx = find_substr(main, "id=\"ev-s2\"", 0)
+  let p_rel = find_substr(main, "id=\"ev-related\"", 0)
+  let p_other = find_substr(main, "id=\"ev-other-frontmatter\"", 0)
+  let p_foot = find_substr(
+    main, "<footer class=\"ev-foot\">Tags: html, csp</footer>", 0,
+  )
+  assert_true(p_ctx > 0 && p_rel > p_ctx && p_other > p_rel && p_foot > p_other)
+  assert_true(
+    main.has_suffix(
+      "<section class=\"ev-section\"><h2 class=\"ev-section-title\" id=\"ev-other-frontmatter\">Other frontmatter</h2><ul class=\"ev-list ev-lead-list\"><li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>owner</strong></div><div class=\"ev-lead-val\"><p class=\"ev-paragraph\">platform</p></div></li></ul></section><footer class=\"ev-foot\">Tags: html, csp</footer>",
+    ),
+  )
+
+  let idx = doc_extract_index(body)
+  assert_true(
+    idx.has_suffix(
+      "<li><a class=\"ev-index-link\" href=\"#ev-related\">Related ADRs</a></li><li><a class=\"ev-index-link\" href=\"#ev-other-frontmatter\">Other frontmatter</a></li></ol>",
+    ),
+  )
+}
+
+///|
+test "document Other frontmatter markup is identical for expand_all true and false and contains no details" {
+  let fields : Array[@ir.ExtraField] = [
+    { key: "owner", value: @ir.ExtraValue::Scalar("platform"), },
+    {
+      key: "reviewers",
+      value: @ir.ExtraValue::Items([
+        "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8",
+      ]),
+    },
+    { key: "contacts", value: @ir.ExtraValue::Raw("  lead: Aoi"), },
+    { key: "k4", value: @ir.ExtraValue::Scalar("v4"), },
+    { key: "k5", value: @ir.ExtraValue::Scalar("v5"), },
+    { key: "k6", value: @ir.ExtraValue::Scalar("v6"), },
+    { key: "k7", value: @ir.ExtraValue::Scalar("v7"), },
+    { key: "k8", value: @ir.ExtraValue::Scalar("v8"), },
+  ]
+  let doc = minimal_doc(frontmatter=doc_frontmatter(extra_fields=fields), sections=[
+    doc_section(@ir.SectionKind::Decision, "Decision", [doc_p("Dec.")]),
+  ])
+  let collapsed_body = body_of(@render.render_html(doc, { expand_all: false, }))
+  let expanded_body = body_of(@render.render_html(doc, { expand_all: true, }))
+  let sec_collapsed = match
+    extract_between(
+      collapsed_body, "<section class=\"ev-section\"><h2 class=\"ev-section-title\" id=\"ev-other-frontmatter\">",
+      "</section>",
+    ) {
+    Some(s) => s
+    None => fail("missing Other frontmatter section when expand_all=false")
+  }
+  let sec_expanded = match
+    extract_between(
+      expanded_body, "<section class=\"ev-section\"><h2 class=\"ev-section-title\" id=\"ev-other-frontmatter\">",
+      "</section>",
+    ) {
+    Some(s) => s
+    None => fail("missing Other frontmatter section when expand_all=true")
+  }
+  assert_eq(sec_collapsed, sec_expanded)
+  assert_false(sec_collapsed.contains("<details"))
+}
+
+///|
+test "document Other frontmatter escapes HTML and preserves Markdown in keys and all three value kinds with no inline style" {
+  let payload = "<script>alert(\"x\")</script> & 'q' **x** [[000001]]"
+  let escaped = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;q&#39; **x** [[000001]]"
+  let doc = minimal_doc(
+    frontmatter=doc_frontmatter(extra_fields=[
+      {
+        key: "key " + payload,
+        value: @ir.ExtraValue::Scalar("val " + payload),
+      },
+      {
+        key: "list",
+        value: @ir.ExtraValue::Items(["item " + payload, "ok>1"]),
+      },
+      { key: "raw", value: @ir.ExtraValue::Raw("raw " + payload), },
+    ]),
+    sections=[
+      doc_section(@ir.SectionKind::Decision, "Decision", [doc_p("Dec.")]),
+    ],
+  )
+  let html = @render.render_html(doc, @ir.RenderOptions::default())
+  assert_no_forbidden_patterns(html)
+  assert_false(contains_ci(html, "style="))
+  let body = body_of(html)
+  let sec = match
+    extract_between(
+      body, "<section class=\"ev-section\"><h2 class=\"ev-section-title\" id=\"ev-other-frontmatter\">",
+      "</section>",
+    ) {
+    Some(s) => s
+    None => fail("missing Other frontmatter section")
+  }
+  assert_true(
+    sec.contains(
+      "<div class=\"ev-lead-key\"><strong>key " +
+      escaped +
+      "</strong></div><div class=\"ev-lead-val\"><p class=\"ev-paragraph\">val " +
+      escaped +
+      "</p></div>",
+    ),
+  )
+  assert_true(
+    sec.contains(
+      "<p class=\"ev-paragraph\"><code class=\"ev-inline-code\">item " +
+      escaped +
+      "</code>, <code class=\"ev-inline-code\">ok&gt;1</code></p>",
+    ),
+  )
+  assert_true(
+    sec.contains(
+      "<pre class=\"ev-code-block\"><code>raw " + escaped + "</code></pre>",
+    ),
+  )
+  assert_false(sec.contains("<strong>x</strong>"))
+  assert_false(sec.contains("ev-adr-ref"))
+}
+
+///|
+test "document with empty extra_fields omits Other frontmatter heading and anchor" {
+  let doc = minimal_doc(frontmatter=doc_frontmatter(extra_fields=[]), sections=[
+    doc_section(@ir.SectionKind::Decision, "Decision", [doc_p("Dec.")]),
+  ])
+  let html = @render.render_html(doc, @ir.RenderOptions::default())
+  assert_false(html.contains("Other frontmatter"))
+  assert_false(html.contains("ev-other-frontmatter"))
+}
+
+///|
+test "document stylesheet is identical with and without extra_fields" {
+  let without_extra = @render.render_html(
+    minimal_doc(frontmatter=doc_frontmatter(extra_fields=[]), sections=[
+      doc_section(@ir.SectionKind::Decision, "Decision", [doc_p("Dec.")]),
+    ]),
+    @ir.RenderOptions::default(),
+  )
+  let with_extra = @render.render_html(
+    minimal_doc(
+      frontmatter=doc_frontmatter(extra_fields=[
+        { key: "owner", value: @ir.ExtraValue::Scalar("platform"), },
+        { key: "amends", value: @ir.ExtraValue::Items(["000001"]), },
+        { key: "contacts", value: @ir.ExtraValue::Raw("  lead: Aoi"), },
+      ]),
+      sections=[
+        doc_section(@ir.SectionKind::Decision, "Decision", [doc_p("Dec.")]),
+      ],
+    ),
+    @ir.RenderOptions::default(),
+  )
+  let css_without = match
+    extract_between(without_extra, "<style>", "</style>") {
+    Some(s) => s
+    None => fail("missing <style> without extra_fields")
+  }
+  let css_with = match extract_between(with_extra, "<style>", "</style>") {
+    Some(s) => s
+    None => fail("missing <style> with extra_fields")
+  }
+  assert_true(!css_without.is_empty())
+  assert_eq(css_with, css_without)
+}
+
+///|
+test "document renders LabeledAdrRef as link when related, span when unlinked, escapes label, and shows label in index headings" {
+  let doc = minimal_doc(frontmatter=doc_frontmatter(depends_on=["000007"]), sections=[
+    doc_section(@ir.SectionKind::Decision, "Decision", [
+      @ir.Block::Paragraph([
+        @ir.Inline::Text("Linked "),
+        @ir.Inline::LabeledAdrRef(id="000007", label="ADR-7 <core>&\"'"),
+        @ir.Inline::Text(" absent "),
+        @ir.Inline::LabeledAdrRef(
+          id="000099",
+          label="See [[000099]] & **bold**",
+        ),
+      ]),
+      @ir.Block::Heading(
+        level=3,
+        text=[
+          @ir.Inline::Text("1. Follow "),
+          @ir.Inline::LabeledAdrRef(id="000007", label="Core Contract"),
+        ],
+        raw_text="1. Follow [[000007|Core Contract]]",
+      ),
+      doc_p("Clause one."),
+      @ir.Block::Heading(
+        level=3,
+        text=[
+          @ir.Inline::Text("2. Defer "),
+          @ir.Inline::LabeledAdrRef(id="000099", label="Future <Spec>"),
+        ],
+        raw_text="2. Defer [[000099|Future <Spec>]]",
+      ),
+      doc_p("Clause two."),
+    ]),
+  ])
+  let html = @render.render_html(doc, @ir.RenderOptions::default())
+  assert_no_forbidden_patterns(html)
+  let body = body_of(html)
+  doc_assert_all_internal_links_resolve(body)
+
+  assert_true(
+    body.contains(
+      "Linked <a class=\"ev-adr-ref\" href=\"#ev-ref-000007\">ADR-7 &lt;core&gt;&amp;&quot;&#39;</a> absent <span class=\"ev-adr-ref\">See [[000099]] &amp; **bold**</span>",
+    ),
+  )
+  assert_false(body.contains("<strong>bold</strong>"))
+
+  let idx = doc_extract_index(body)
+  assert_true(idx.contains(">1. Follow Core Contract</a>"))
+  assert_true(idx.contains(">2. Defer Future &lt;Spec&gt;</a>"))
+  assert_false(idx.contains("000007"))
+  assert_false(idx.contains("000099"))
+}
+
+///|
+test "document header excerpts keep brackets for literal_refs and drop brackets for ADR refs" {
+  let doc = {
+    ..minimal_doc(unknown_items=["Check [[PM-2026-009]] against [[000002]]"]),
+    literal_refs: ["[[PM-2026-009]]"],
+  }
+  let html = @render.render_html(doc, @ir.RenderOptions::default())
+  assert_no_forbidden_patterns(html)
+  let body = body_of(html)
+  assert_true(
+    body.contains(
+      "<span class=\"ev-open-text\">Check [[PM-2026-009]] against 000002</span>",
+    ),
+  )
 }

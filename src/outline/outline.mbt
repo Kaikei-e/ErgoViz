@@ -215,6 +215,11 @@ fn parse_ref_row(
       ids.push(id)
       pos += 1
     }
+    @ir.Inline::LabeledAdrRef(id~, label~) => {
+      ignore(label)
+      ids.push(id)
+      pos += 1
+    }
     _ => return None
   }
 
@@ -223,6 +228,13 @@ fn parse_ref_row(
       (@ir.Inline::Text(sep), @ir.Inline::AdrRef(next_id)) if is_ref_separator(
           sep,
         ) => {
+        ids.push(next_id)
+        pos += 2
+      }
+      (@ir.Inline::Text(sep), @ir.Inline::LabeledAdrRef(id=next_id, label~)) if is_ref_separator(
+          sep,
+        ) => {
+        ignore(label)
         ids.push(next_id)
         pos += 2
       }

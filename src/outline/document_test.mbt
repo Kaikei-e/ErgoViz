@@ -31,6 +31,7 @@ fn make_doc(
       tags: [],
       depends_on,
       supersedes,
+      extra_fields: [],
     },
     doc_title_h1,
     sections,
@@ -45,6 +46,7 @@ fn make_doc(
     cons_tradeoffs: [],
     risks: [],
     adr_refs,
+    literal_refs: [],
     audit: {
       weak_cells: [],
       uncritical_verdicts: [],
@@ -1073,4 +1075,119 @@ test "related_rows copies qualifier description and children for multi-ID rows" 
     },
   ]
   assert_eq(@outline.related_rows(doc), expected)
+}
+
+///|
+test "ref_table treats LabeledAdrRef like AdrRef for id, qualifier, and description" {
+  let blocks : Array[@ir.Block] = [
+    @ir.Block::BulletList([
+      li([
+        @ir.Inline::LabeledAdrRef(id="000007", label="ADR-000007"),
+        txt(" (contract): Core rule."),
+      ]),
+      li([
+        @ir.Inline::LabeledAdrRef(id="000003", label="Core"),
+        txt("・"),
+        adr_ref("000006"),
+        txt("（基礎）：共通設計"),
+      ]),
+      li([txt("Plain leftover item")]),
+    ]),
+  ]
+  let expected : @outline.RefTable = {
+    block_index: 0,
+    rows: [
+      {
+        anchor: @outline.AnchorRef::ListItem(1, 1),
+        ids: ["000007"],
+        qualifier: "contract",
+        description: [txt("Core rule.")],
+      },
+      {
+        anchor: @outline.AnchorRef::ListItem(1, 2),
+        ids: ["000003", "000006"],
+        qualifier: "基礎",
+        description: [txt("共通設計")],
+      },
+    ],
+    leftovers: [3],
+  }
+  assert_eq(@outline.ref_table(blocks), Some(expected))
+}
+
+///|
+test "related_rows treats LabeledAdrRef like AdrRef and merges with frontmatter edges" {
+  let dep_child = para([txt("Extra rationale")])
+  let labeled_doc = make_doc(
+    doc_title_h1=Some("ADR-000014: Self"),
+    supersedes=["000002"],
+    depends_on=["000007", "000014"],
+    adr_refs=["000005", "000007", "000014"],
+    sections=[
+      sec(@ir.SectionKind::Related, "Related ADRs", [
+        @ir.Block::BulletList([
+          li(
+            [
+              @ir.Inline::LabeledAdrRef(id="000007", label="Core Contract"),
+              txt(" (binding): Must hold."),
+            ],
+            children=[dep_child],
+          ),
+          li([
+            @ir.Inline::LabeledAdrRef(id="000005", label="adr-000005#sec"),
+            txt(": Mentioned with label."),
+          ]),
+          li([
+            @ir.Inline::LabeledAdrRef(id="000014", label="Self Ref"),
+            txt(": Self excluded."),
+          ]),
+        ]),
+      ]),
+    ],
+  )
+  let plain_doc = make_doc(
+    doc_title_h1=Some("ADR-000014: Self"),
+    supersedes=["000002"],
+    depends_on=["000007", "000014"],
+    adr_refs=["000005", "000007", "000014"],
+    sections=[
+      sec(@ir.SectionKind::Related, "Related ADRs", [
+        @ir.Block::BulletList([
+          li([adr_ref("000007"), txt(" (binding): Must hold.")], children=[
+            dep_child,
+          ]),
+          li([adr_ref("000005"), txt(": Mentioned with label.")]),
+          li([adr_ref("000014"), txt(": Self excluded.")]),
+        ]),
+      ]),
+    ],
+  )
+  let expected : Array[@outline.RelatedRow] = [
+    {
+      id: "000002",
+      relation: @outline.Relation::Supersedes,
+      qualifier: "",
+      description: [],
+      children: [],
+    },
+    {
+      id: "000007",
+      relation: @outline.Relation::DependsOn,
+      qualifier: "binding",
+      description: [txt("Must hold.")],
+      children: [dep_child],
+    },
+    {
+      id: "000005",
+      relation: @outline.Relation::Mentioned,
+      qualifier: "",
+      description: [txt("Mentioned with label.")],
+      children: [],
+    },
+  ]
+  assert_eq(@outline.related_rows(labeled_doc), expected)
+  assert_eq(
+    @outline.related_rows(labeled_doc),
+    @outline.related_rows(plain_doc),
+  )
 }

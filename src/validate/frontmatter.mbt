@@ -795,6 +795,7 @@ fn validate_frontmatter(
         tags,
         depends_on,
         supersedes,
+        extra_fields: [],
       })
     _ => None
   }

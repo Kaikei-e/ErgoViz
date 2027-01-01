@@ -956,7 +956,9 @@ pub fn parse_inlines(
   line~ : Int32 = 1,
   base_col~ : Int32 = 1,
   id_width~ : Int32 = 6,
+  lenient_refs~ : Bool = false,
 ) -> (Array[@ir.Inline], Array[String], Array[InvalidAdrRef]) {
+  ignore(lenient_refs)
   let effective_width = clamp_id_width(id_width)
   let chars = string_to_located(text, line, base_col)
   let refs : Array[String] = []

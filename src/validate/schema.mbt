@@ -1249,5 +1249,6 @@ pub fn parse_docdag_schema(
     section_level,
     sections_ordered,
     required_sections,
+    from_config: false,
   })
 }

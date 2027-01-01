@@ -37,6 +37,10 @@ fn write_inlines_plain_text(
         buf.write_string(id)
         buf.write_string("]]")
       }
+      @ir.Inline::LabeledAdrRef(id~, label~) => {
+        ignore(id)
+        buf.write_string(label)
+      }
     }
   }
 }
@@ -1245,6 +1249,7 @@ pub fn parse_and_validate_with_schema(
         cons_tradeoffs: slots.cons_tradeoffs,
         risks: slots.risks,
         adr_refs: parsed.adr_refs,
+        literal_refs: parsed.literal_refs,
         audit,
       })
     }
