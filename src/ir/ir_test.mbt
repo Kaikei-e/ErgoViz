@@ -354,6 +354,7 @@ test "canonical IR types construct and support Eq and Debug cleanly" {
     tags: ["ir", "wasm"],
     depends_on: ["000001"],
     supersedes: [],
+    extra_fields: [],
   }
   let cmp : @ir.CompareBlock = {
     options: [
@@ -516,6 +517,7 @@ test "canonical IR types construct and support Eq and Debug cleanly" {
     cons_tradeoffs: [],
     risks: [@ir.Block::Paragraph([@ir.Inline::Text("Migration effort")])],
     adr_refs: ["000001"],
+    literal_refs: [],
     audit,
   }
   assert_eq(doc, doc)

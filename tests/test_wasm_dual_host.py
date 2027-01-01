@@ -1705,6 +1705,196 @@ def test_custom_status_values_xss_and_class_safety_dual_host(
     ) in draft_body
 
 
+SYNTHETIC_FLOW_CONFIG = """\
+preset: adr
+id_width: 6
+edges:
+  - { key: depends-on }
+  - { name: supersedes }
+  - { key: amends }
+fields:
+  title: { required: true }
+  date: { required: true }
+  owners: { type: list, required: true, min_items: 1 }
+  tags: { type: list }
+sections:
+  level: 2
+  ordered: true
+  required: ["Status", "Context", "Decision", "Consequences"]
+""".encode("utf-8")
+
+SYNTHETIC_FLOW_DOC = """\
+---
+title: "Flow Config and Lenient Refs Integration"
+date: 2026-06-15
+status: proposed
+owners:
+  - alice
+  - bob
+tags:
+  - auth
+  - migration
+amends:
+  - "000004"
+team: identity
+reviewers: [kenji, mika]
+contacts:
+  # owners
+  - name: Aoi
+    role: lead
+---
+## Status
+
+Proposed. See [[000002|Login flow]] and [[ADR-000003]].
+
+## Context
+
+Tracking ticket [[PM-2026-009]] alongside [[000002|Login flow]].
+
+## Decision
+
+Adopt lenient frontmatter and reference handling.
+
+## Consequences
+
+Deterministic output across both hosts.
+""".encode("utf-8")
+
+
+@pytest.mark.parametrize("flags", [0, 1])
+def test_flow_config_extra_frontmatter_and_lenient_refs_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, tmp_path: Path, flags: int
+) -> None:
+    html_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        SYNTHETIC_FLOW_DOC,
+        flags=flags,
+        expected_exit=0,
+        config_bytes=SYNTHETIC_FLOW_CONFIG,
+        tmp_path=tmp_path,
+    )
+    html_bytes_second = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        SYNTHETIC_FLOW_DOC,
+        flags=flags,
+        expected_exit=0,
+        config_bytes=SYNTHETIC_FLOW_CONFIG,
+        tmp_path=tmp_path,
+    )
+    assert html_bytes_second == html_bytes
+
+    html = verify_html_security_contract(html_bytes, expand_all=(flags == 1))
+    body = extract_html_body(html)
+
+    assert (
+        '<li><a class="ev-index-link" href="#ev-other-frontmatter">Other frontmatter</a></li>'
+        in body
+    )
+    assert body.index('href="#ev-related"') < body.index('href="#ev-other-frontmatter"')
+
+    assert (
+        '<section class="ev-section"><h2 class="ev-section-title" id="ev-other-frontmatter">'
+        'Other frontmatter</h2><ul class="ev-list ev-lead-list">'
+    ) in body
+    assert (
+        body.index('id="ev-related"')
+        < body.index('id="ev-other-frontmatter"')
+        < body.index('<footer class="ev-foot">')
+    )
+
+    assert (
+        '<li class="ev-lead-row"><div class="ev-lead-key"><strong>owners</strong></div>'
+        '<div class="ev-lead-val"><p class="ev-paragraph"><code class="ev-inline-code">alice</code>, '
+        '<code class="ev-inline-code">bob</code></p></div></li>'
+    ) in body
+    assert (
+        '<li class="ev-lead-row"><div class="ev-lead-key"><strong>amends</strong></div>'
+        '<div class="ev-lead-val"><p class="ev-paragraph"><code class="ev-inline-code">000004</code>'
+        "</p></div></li>"
+    ) in body
+    assert (
+        '<li class="ev-lead-row"><div class="ev-lead-key"><strong>team</strong></div>'
+        '<div class="ev-lead-val"><p class="ev-paragraph">identity</p></div></li>'
+    ) in body
+    assert (
+        '<li class="ev-lead-row"><div class="ev-lead-key"><strong>reviewers</strong></div>'
+        '<div class="ev-lead-val"><p class="ev-paragraph"><code class="ev-inline-code">kenji</code>, '
+        '<code class="ev-inline-code">mika</code></p></div></li>'
+    ) in body
+    assert (
+        '<li class="ev-lead-row"><div class="ev-lead-key"><strong>contacts</strong></div>'
+        '<div class="ev-lead-val"><pre class="ev-code-block"><code>  - name: Aoi\n'
+        "    role: lead</code></pre></div></li>"
+    ) in body
+
+    assert '<a class="ev-adr-ref" href="#ev-ref-000002">Login flow</a>' in body
+    assert '<a class="ev-adr-ref" href="#ev-ref-000003">ADR-000003</a>' in body
+    assert "[[PM-2026-009]]" in body
+    assert "ev-ref-PM-2026-009" not in body
+    assert (
+        '<tr id="ev-ref-000002"><th scope="row">000002</th><td>mentioned</td></tr>'
+        in body
+    )
+    assert (
+        '<tr id="ev-ref-000003"><th scope="row">000003</th><td>mentioned</td></tr>'
+        in body
+    )
+
+
+def test_synthetic_flow_doc_without_config_rejected_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path
+) -> None:
+    err_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        SYNTHETIC_FLOW_DOC,
+        flags=0,
+        expected_exit=1,
+    )
+    diags = parse_and_verify_diagnostics_json(err_bytes)
+    assert all(d["plane"] == "plane1" for d in diags)
+    codes = {d["code"] for d in diags}
+    assert {"E_FM_UNKNOWN_KEY", "E_INVALID_ADR_REF"}.issubset(codes), (
+        f"Expected E_FM_UNKNOWN_KEY and E_INVALID_ADR_REF in {codes} ({diags})"
+    )
+
+
+def test_undeclared_affected_components_accepted_in_config_mode_dual_host(
+    toolchain: dict[str, str], wasm_binary: Path, tmp_path: Path
+) -> None:
+    doc = (
+        "---\n"
+        "title: 未定義フィールドの受理\n"
+        "date: 2026-06-15\n"
+        "status: accepted\n"
+        "affected_components: [compiler]\n"
+        "---\n"
+        "## コンテキスト\n背景。\n"
+        "## 決定\n決定。\n"
+        "## 根拠\n根拠。\n"
+        "## 代替案と棄却理由\n代替案。\n"
+        "## 帰結\n帰結。\n"
+        "## 関連ADR\n関連。\n"
+    ).encode("utf-8")
+
+    html_bytes = compile_dual_host(
+        toolchain,
+        wasm_binary,
+        doc,
+        flags=0,
+        expected_exit=0,
+        config_bytes=SYNTHETIC_JP_4DIGIT_CONFIG,
+        tmp_path=tmp_path,
+    )
+    html = verify_html_security_contract(html_bytes, expand_all=False)
+    body = extract_html_body(html)
+    assert '<span class="ev-components">compiler</span>' in body
+    assert "ev-other-frontmatter" not in body
+    assert "Other frontmatter" not in body
+
+
 SCHEMA_PLANE1_ERROR_CASES = [
     (
         "four_digit_rejects_six_digit_ref_and_edge",
@@ -1762,23 +1952,59 @@ SCHEMA_PLANE1_ERROR_CASES = [
         {"E_SECTION_ORDER"},
     ),
     (
-        "undeclared_affected_components_rejected_when_fields_omitted",
+        "wrong_digit_count_adr_ref",
+        SYNTHETIC_FLOW_CONFIG,
+        (
+            "---\n"
+            "title: Wrong digit count ref\n"
+            "date: 2026-06-15\n"
+            "status: proposed\n"
+            "owners: [alice]\n"
+            "---\n"
+            "## Status\nProposed.\n"
+            "## Context\nSee [[ADR-00012]].\n"
+            "## Decision\nD.\n"
+            "## Consequences\nC.\n"
+        ).encode("utf-8"),
+        {"E_INVALID_ADR_REF"},
+    ),
+    (
+        "duplicate_undeclared_key",
+        SYNTHETIC_FLOW_CONFIG,
+        (
+            "---\n"
+            "title: Duplicate undeclared key\n"
+            "date: 2026-06-15\n"
+            "status: proposed\n"
+            "owners: [alice]\n"
+            "team: alpha\n"
+            "team: beta\n"
+            "---\n"
+            "## Status\nProposed.\n"
+            "## Context\nC.\n"
+            "## Decision\nD.\n"
+            "## Consequences\nC.\n"
+        ).encode("utf-8"),
+        {"E_YAML_DUPLICATE_KEY"},
+    ),
+    (
+        "flow_mapping_in_frontmatter",
         SYNTHETIC_JP_4DIGIT_CONFIG,
         (
             "---\n"
-            "title: 未定義フィールドの拒否\n"
+            "title: Flow mapping in frontmatter\n"
             "date: 2026-06-15\n"
             "status: accepted\n"
-            "affected_components: [compiler]\n"
+            "extra: { a: 1 }\n"
             "---\n"
-            "## コンテキスト\n背景。\n"
-            "## 決定\n決定。\n"
-            "## 根拠\n根拠。\n"
-            "## 代替案と棄却理由\n代替案。\n"
-            "## 帰結\n帰結。\n"
-            "## 関連ADR\n関連。\n"
+            "## コンテキスト\nC.\n"
+            "## 決定\nD.\n"
+            "## 根拠\nE.\n"
+            "## 代替案と棄却理由\nA.\n"
+            "## 帰結\nC.\n"
+            "## 関連ADR\nR.\n"
         ).encode("utf-8"),
-        {"E_FM_UNKNOWN_KEY"},
+        {"E_YAML_FORBIDDEN_FEATURE"},
     ),
 ]
 
@@ -1922,6 +2148,16 @@ INVALID_DOCDAG_CONFIG_CASES = [
         "custom_field_edge_collision",
         b"preset: adr\nfields:\n  relates:\n    type: list\nedges:\n  - key: relates\n",
         "E_CONFIG_INVALID",
+    ),
+    (
+        "flow_mapping_multiline_unclosed",
+        b"preset: adr\nedges:\n  - { key: amends,\n    name: amends }\n",
+        "E_YAML_UNCLOSED_MAPPING",
+    ),
+    (
+        "flow_mapping_trailing_comma",
+        b"preset: adr\nedges:\n  - { key: amends, }\n",
+        "E_YAML_SYNTAX",
     ),
     ("invalid_utf8_ff_fe_fd", b"\xff\xfe\xfd", "E_INVALID_UTF8"),
     ("invalid_utf8_truncated_jp", b"\xe6\x97", "E_INVALID_UTF8"),

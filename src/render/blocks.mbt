@@ -67,6 +67,7 @@ priv struct AnchorContext {
 priv struct RenderState {
   mut next_svg_id : Int32
   related_ids : Map[String, Bool]
+  literal_ref_set : Map[String, Bool]
   compare_buckets : Map[String, Array[(Int32, @ir.CompareBlock)]]
   emitted_compares : Array[Bool]
   weak_counts : Map[Int32, Int32]
@@ -83,6 +84,10 @@ fn RenderState::new(
   let related_ids : Map[String, Bool] = Map([])
   for row in related_rows {
     related_ids[row.id] = true
+  }
+  let literal_ref_set : Map[String, Bool] = Map([])
+  for token in doc.literal_refs {
+    literal_ref_set[token] = true
   }
   let compare_buckets : Map[String, Array[(Int32, @ir.CompareBlock)]] = Map([])
   for idx, cmp in doc.compares {
@@ -115,6 +120,7 @@ fn RenderState::new(
   {
     next_svg_id: 1,
     related_ids,
+    literal_ref_set,
     compare_buckets,
     emitted_compares,
     weak_counts,
@@ -256,6 +262,12 @@ fn has_visible_inlines(inlines : Array[@ir.Inline]) -> Bool {
         }
       }
       @ir.Inline::AdrRef(id) => if !id.is_empty() { return true }
+      @ir.Inline::LabeledAdrRef(id~, label~) => {
+        ignore(id)
+        if !label.is_empty() {
+          return true
+        }
+      }
     }
   }
   false
@@ -307,6 +319,10 @@ fn render_inlines_plain_text(
         render_inlines_plain_text(buf, text)
       }
       @ir.Inline::AdrRef(id) => write_escaped_text(buf, id)
+      @ir.Inline::LabeledAdrRef(id~, label~) => {
+        ignore(id)
+        write_escaped_text(buf, label)
+      }
     }
   }
 }
@@ -357,19 +373,31 @@ fn render_inlines(
           render_inlines_plain_text(buf, text)
           buf.write_string("</span>")
         }
-      @ir.Inline::AdrRef(id) =>
-        if !inside_link && is_safe_ref_id(id) && state.related_ids.contains(id) {
-          buf.write_string("<a class=\"ev-adr-ref\" href=\"#ev-ref-")
-          buf.write_string(id)
-          buf.write_string("\">")
-          write_escaped_text(buf, id)
-          buf.write_string("</a>")
-        } else {
-          buf.write_string("<span class=\"ev-adr-ref\">")
-          write_escaped_text(buf, id)
-          buf.write_string("</span>")
-        }
+      @ir.Inline::AdrRef(id) => render_adr_ref(buf, id, id, state, inside_link)
+      @ir.Inline::LabeledAdrRef(id~, label~) =>
+        render_adr_ref(buf, id, label, state, inside_link)
     }
+  }
+}
+
+///|
+fn render_adr_ref(
+  buf : StringBuilder,
+  id : String,
+  label : String,
+  state : RenderState,
+  inside_link : Bool,
+) -> Unit {
+  if !inside_link && is_safe_ref_id(id) && state.related_ids.contains(id) {
+    buf.write_string("<a class=\"ev-adr-ref\" href=\"#ev-ref-")
+    buf.write_string(id)
+    buf.write_string("\">")
+    write_escaped_text(buf, label)
+    buf.write_string("</a>")
+  } else {
+    buf.write_string("<span class=\"ev-adr-ref\">")
+    write_escaped_text(buf, label)
+    buf.write_string("</span>")
   }
 }
 

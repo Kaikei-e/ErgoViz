@@ -69,6 +69,7 @@ test "parse_and_validate accepts minimal English Profile A ADR with opaque compo
         tags: [],
         depends_on: [],
         supersedes: [],
+        extra_fields: [],
       })
       assert_eq(
         doc.doc_title_h1,
@@ -1590,6 +1591,7 @@ test "parse_and_validate_with_schema bounds diagnostic summaries for large schem
     section_level: 2,
     sections_ordered: true,
     required_sections: reqs,
+    from_config: false,
   }
 
   // Reverse the 200 sections so every section after the first is out of order,

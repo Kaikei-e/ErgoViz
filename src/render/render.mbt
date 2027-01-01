@@ -106,6 +106,7 @@ pub fn render_html(doc : @ir.DocumentIR, options : @ir.RenderOptions) -> String 
   render_index(buf, doc, parts, has_generated_related, options.expand_all)
   buf.write_string("<main class=\"ev-main\">")
   render_sections(buf, doc, parts, related_rows, has_generated_related, state)
+  render_other_frontmatter(buf, doc.frontmatter.extra_fields)
   render_footer(buf, doc.frontmatter.tags)
   buf.write_string("</main></div></div></body></html>")
   buf.to_string()

@@ -156,7 +156,9 @@ priv struct BlockParseState {
   mut unclosed_fence : @ir.Span?
   refs : Array[String]
   invalid_refs : Array[InvalidAdrRef]
+  literal_refs : Array[String]
   id_width : Int32
+  lenient_refs : Bool
 }
 
 ///|
@@ -725,7 +727,14 @@ fn parse_table_block(
   let headers : Array[Array[@ir.Inline]] = []
   for cell in header_cells {
     headers.push(
-      parse_inlines_root(cell, state.refs, state.invalid_refs, state.id_width),
+      parse_inlines_root(
+        cell,
+        state.refs,
+        state.invalid_refs,
+        state.literal_refs,
+        state.id_width,
+        state.lenient_refs,
+      ),
     )
   }
   let rows : Array[Array[Array[@ir.Inline]]] = []
@@ -766,7 +775,9 @@ fn parse_table_block(
                 cell,
                 state.refs,
                 state.invalid_refs,
+                state.literal_refs,
                 state.id_width,
+                state.lenient_refs,
               ),
             )
           } else {
@@ -851,7 +862,9 @@ fn parse_list_block(
       joined,
       state.refs,
       state.invalid_refs,
+      state.literal_refs,
       state.id_width,
+      state.lenient_refs,
     )
     if !cur_inlines_set && cur_children.is_empty() {
       cur_inlines = parsed
@@ -1075,6 +1088,7 @@ pub fn parse_markdown(
   body : String,
   base_line~ : Int32 = 1,
   id_width~ : Int32 = 6,
+  lenient_refs~ : Bool = false,
 ) -> ParsedMarkdown {
   let lines = split_normalized_lines(body)
   let total = lines.length()
@@ -1083,7 +1097,9 @@ pub fn parse_markdown(
     unclosed_fence: None,
     refs: [],
     invalid_refs: [],
+    literal_refs: [],
     id_width: clamp_id_width(id_width),
+    lenient_refs,
   }
 
   let mut i = 0
@@ -1117,7 +1133,9 @@ pub fn parse_markdown(
           loc,
           state.refs,
           state.invalid_refs,
+          state.literal_refs,
           state.id_width,
+          state.lenient_refs,
         )
         blocks.push(
           RawBlock::Heading(level~, text~, raw_text~, span={
@@ -1200,7 +1218,9 @@ pub fn parse_markdown(
       joined,
       state.refs,
       state.invalid_refs,
+      state.literal_refs,
       state.id_width,
+      state.lenient_refs,
     )
     blocks.push(RawBlock::Paragraph(inlines~, span=para_span))
   }
@@ -1208,6 +1228,7 @@ pub fn parse_markdown(
   {
     blocks,
     adr_refs: dedup_sort_strings(state.refs),
+    literal_refs: dedup_sort_strings(state.literal_refs),
     invalid_adr_refs: state.invalid_refs,
     unclosed_fence: state.unclosed_fence,
   }

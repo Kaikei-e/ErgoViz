@@ -224,7 +224,7 @@ fn first_unknown_compare_href(doc : @ir.DocumentIR) -> String? {
 
 ///|
 /// Shows `[[000042]]` as `000042`, matching how references appear in the body.
-fn unbracket_refs(text : String) -> String {
+fn unbracket_refs(text : String, state : RenderState) -> String {
   let chars = text.to_array()
   let buf = StringBuilder()
   let mut i = 0
@@ -240,7 +240,12 @@ fn unbracket_refs(text : String) -> String {
         j + 1 < chars.length() &&
         chars[j] == ']' &&
         chars[j + 1] == ']' {
-        buf.write_string(id.to_string())
+        let token = "[[\{id}]]"
+        if state.literal_ref_set.contains(token) {
+          buf.write_string(token)
+        } else {
+          buf.write_string(id.to_string())
+        }
         i = j + 2
         continue
       }
@@ -252,20 +257,25 @@ fn unbracket_refs(text : String) -> String {
 }
 
 ///|
-fn write_open_item(buf : StringBuilder, href : String?, text : String) -> Unit {
+fn write_open_item(
+  buf : StringBuilder,
+  href : String?,
+  text : String,
+  state : RenderState,
+) -> Unit {
   match href {
     Some(h) => {
       buf.write_string("<li><a class=\"ev-open-link\" href=\"")
       buf.write_string(h)
       buf.write_string("\"><span class=\"ev-open-text\">")
-      write_escaped_text(buf, unbracket_refs(text))
+      write_escaped_text(buf, unbracket_refs(text, state))
       buf.write_string("</span></a></li>")
     }
     None => {
       buf.write_string(
         "<li><span class=\"ev-open-link\"><span class=\"ev-open-text\">",
       )
-      write_escaped_text(buf, unbracket_refs(text))
+      write_escaped_text(buf, unbracket_refs(text, state))
       buf.write_string("</span></span></li>")
     }
   }
@@ -310,7 +320,11 @@ fn resolve_more_href(
 }
 
 ///|
-fn render_open_revisit(buf : StringBuilder, doc : @ir.DocumentIR) -> Unit {
+fn render_open_revisit(
+  buf : StringBuilder,
+  doc : @ir.DocumentIR,
+  state : RenderState,
+) -> Unit {
   let items = @outline.slot_item_texts(doc.revisit_thresholds)
   if items.is_empty() {
     return
@@ -325,7 +339,7 @@ fn render_open_revisit(buf : StringBuilder, doc : @ir.DocumentIR) -> Unit {
     if first_located is None {
       first_located = href
     }
-    write_open_item(buf, href, items[i])
+    write_open_item(buf, href, items[i], state)
   }
   if items.length() > 3 {
     let more_href = resolve_more_href(doc, items[3], first_located)
@@ -367,6 +381,7 @@ fn render_open_weak(
     )
     write_open_item(
       buf, uncritical_href, "Every criterion rates the recommended option highest",
+      state,
     )
     buf.write_string("</ul></div>")
     return
@@ -389,6 +404,7 @@ fn render_open_weak(
       buf,
       href,
       "\{sig.criterion_name}: \{sig.verdict_rating.raw_label()}",
+      state,
     )
   }
   if weak_items.length() > 3 {
@@ -404,6 +420,7 @@ fn render_open_weak(
         buf,
         Some(h),
         "Every criterion rates the recommended option highest",
+        state,
       )
     None => ()
   }
@@ -411,7 +428,11 @@ fn render_open_weak(
 }
 
 ///|
-fn render_open_unknowns(buf : StringBuilder, doc : @ir.DocumentIR) -> Unit {
+fn render_open_unknowns(
+  buf : StringBuilder,
+  doc : @ir.DocumentIR,
+  state : RenderState,
+) -> Unit {
   let text_items = doc.unknown_items
   let cell_count = doc.audit.unknown_cell_count
   let total = text_items.length() + cell_count
@@ -434,7 +455,7 @@ fn render_open_unknowns(buf : StringBuilder, doc : @ir.DocumentIR) -> Unit {
     if first_located is None {
       first_located = href
     }
-    write_open_item(buf, href, text_items[i])
+    write_open_item(buf, href, text_items[i], state)
   }
   if cell_count > 0 {
     let label = if cell_count == 1 {
@@ -442,7 +463,7 @@ fn render_open_unknowns(buf : StringBuilder, doc : @ir.DocumentIR) -> Unit {
     } else {
       "\{cell_count} cells rated ? in the comparison"
     }
-    write_open_item(buf, first_unknown_compare_href(doc), label)
+    write_open_item(buf, first_unknown_compare_href(doc), label, state)
   }
   if text_items.length() > 3 {
     let more_href = resolve_more_href(doc, text_items[3], first_located)
@@ -465,9 +486,9 @@ fn render_header(
   render_header_node(buf, doc, state_note)
   render_header_incoming(buf, doc.frontmatter, expand_all, state)
   buf.write_string("<div class=\"ev-out\">")
-  render_open_revisit(buf, doc)
+  render_open_revisit(buf, doc, state)
   render_open_weak(buf, doc, state)
-  render_open_unknowns(buf, doc)
+  render_open_unknowns(buf, doc, state)
   buf.write_string("</div></header>")
 }
 
@@ -544,6 +565,11 @@ fn render_index(
   if has_generated_related {
     buf.write_string(
       "<li><a class=\"ev-index-link\" href=\"#ev-related\">Related ADRs</a></li>",
+    )
+  }
+  if !doc.frontmatter.extra_fields.is_empty() {
+    buf.write_string(
+      "<li><a class=\"ev-index-link\" href=\"#ev-other-frontmatter\">Other frontmatter</a></li>",
     )
   }
   buf.write_string("</ol></nav>")

@@ -7,9 +7,9 @@ import {
 }
 
 // Values
-pub fn parse_inlines(String, line? : Int32, base_col? : Int32, id_width? : Int32) -> (Array[@ir.Inline], Array[String], Array[InvalidAdrRef])
+pub fn parse_inlines(String, line? : Int32, base_col? : Int32, id_width? : Int32, lenient_refs? : Bool) -> (Array[@ir.Inline], Array[String], Array[InvalidAdrRef])
 
-pub fn parse_markdown(String, base_line? : Int32, id_width? : Int32) -> ParsedMarkdown
+pub fn parse_markdown(String, base_line? : Int32, id_width? : Int32, lenient_refs? : Bool) -> ParsedMarkdown
 
 // Errors
 
@@ -24,6 +24,7 @@ pub(all) struct InvalidAdrRef {
 pub(all) struct ParsedMarkdown {
   blocks : Array[RawBlock]
   adr_refs : Array[String]
+  literal_refs : Array[String]
   invalid_adr_refs : Array[InvalidAdrRef]
   unclosed_fence : @ir.Span?
 }

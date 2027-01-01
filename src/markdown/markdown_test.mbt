@@ -1652,3 +1652,381 @@ test "parse_markdown handles adversarial backtick and pipe floods inside nested 
     _ => fail("expected BulletList")
   }
 }
+
+///|
+test "parse_markdown lenient_refs accepts prefixes, whitespace, anchors, and labels" {
+  let body =
+    #|[[000001]] [[ 000001 ]] [[ADR-000001]] [[adr000001]] [[000001|Some label]] [[000001| ]] [[000001|000001]] [[000001#Decision]] [[000001 # Decision | label]] [[000001|left | right]] [[000001|*stars* and <b>]]
+  let parsed = @markdown.parse_markdown(body, lenient_refs=true)
+  assert_eq(parsed.adr_refs, ["000001"])
+  assert_eq(parsed.invalid_adr_refs, [])
+  assert_eq(parsed.literal_refs, [])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Paragraph(
+      inlines=[
+        @ir.Inline::AdrRef("000001"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::AdrRef("000001"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="000001", label="ADR-000001"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="000001", label="adr000001"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="000001", label="Some label"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::AdrRef("000001"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::AdrRef("000001"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="000001", label="000001#Decision"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="000001", label="label"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="000001", label="left | right"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="000001", label="*stars* and <b>"),
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+
+  let (inlines, refs, bad) = @markdown.parse_inlines(
+    "[[ADR-000002|Ref *em* <b>]] and [[000003|a | b]]",
+    lenient_refs=true,
+  )
+  assert_eq(refs, ["000002", "000003"])
+  assert_eq(bad, [])
+  assert_eq(inlines, [
+    @ir.Inline::LabeledAdrRef(id="000002", label="Ref *em* <b>"),
+    @ir.Inline::Text(" and "),
+    @ir.Inline::LabeledAdrRef(id="000003", label="a | b"),
+  ])
+}
+
+///|
+test "parse_markdown lenient_refs respects id_width=4" {
+  let body = "[[0049]] [[ADR-0049|x]] [[000049]]"
+  let parsed = @markdown.parse_markdown(
+    body,
+    base_line=3,
+    id_width=4,
+    lenient_refs=true,
+  )
+  assert_eq(parsed.adr_refs, ["0049"])
+  assert_eq(parsed.literal_refs, [])
+  assert_eq(parsed.invalid_adr_refs, [
+    { raw: "[[000049]]", span: { line: 3, col: 25, }, },
+  ])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Paragraph(
+      inlines=[
+        @ir.Inline::AdrRef("0049"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="0049", label="x"),
+        @ir.Inline::Text(" [[000049]]"),
+      ],
+      span={ line: 3, col: 1, },
+    ),
+  ])
+
+  let (inlines, refs, bad) = @markdown.parse_inlines(
+    "[[0049]] [[ADR-0050|x]] [[000049]]",
+    line=3,
+    base_col=1,
+    id_width=4,
+    lenient_refs=true,
+  )
+  assert_eq(refs, ["0049", "0050"])
+  assert_eq(bad, [{ raw: "[[000049]]", span: { line: 3, col: 25, }, }])
+  assert_eq(inlines, [
+    @ir.Inline::AdrRef("0049"),
+    @ir.Inline::Text(" "),
+    @ir.Inline::LabeledAdrRef(id="0050", label="x"),
+    @ir.Inline::Text(" [[000049]]"),
+  ])
+}
+
+///|
+test "parse_markdown lenient_refs records wrong digit count refs as invalid with exact spans" {
+  let body = "See [[0001]], [[ADR-0001|x]], [[0000001#a]], [[12]]."
+  let parsed = @markdown.parse_markdown(body, base_line=5, lenient_refs=true)
+  assert_eq(parsed.adr_refs, [])
+  assert_eq(parsed.literal_refs, ["[[12]]"])
+  assert_eq(parsed.invalid_adr_refs, [
+    { raw: "[[0001]]", span: { line: 5, col: 5, }, },
+    { raw: "[[ADR-0001|x]]", span: { line: 5, col: 15, }, },
+    { raw: "[[0000001#a]]", span: { line: 5, col: 31, }, },
+  ])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Paragraph(
+      inlines=[
+        @ir.Inline::Text("See [[0001]], [[ADR-0001|x]], [[0000001#a]], [[12]]."),
+      ],
+      span={ line: 5, col: 1, },
+    ),
+  ])
+}
+
+///|
+test "parse_markdown lenient_refs treats non-ID tokens as literal_refs deduplicated and sorted" {
+  let body =
+    #|[[PM-2026-009]] [[12]] [[ADR-12]] [[glossary|Glossary]] [[]] [[#heading]] [[|label]] [[０００００１]] [[PM-2026-009]]
+  let parsed = @markdown.parse_markdown(body, lenient_refs=true)
+  assert_eq(parsed.adr_refs, [])
+  assert_eq(parsed.invalid_adr_refs, [])
+  assert_eq(parsed.literal_refs, [
+    "[[#heading]]", "[[12]]", "[[ADR-12]]", "[[PM-2026-009]]", "[[]]", "[[glossary|Glossary]]",
+    "[[|label]]", "[[０００００１]]",
+  ])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Paragraph(
+      inlines=[
+        @ir.Inline::Text(
+          "[[PM-2026-009]] [[12]] [[ADR-12]] [[glossary|Glossary]] [[]] [[#heading]] [[|label]] [[０００００１]] [[PM-2026-009]]",
+        ),
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+
+  let (inlines, refs, bad) = @markdown.parse_inlines(
+    "[[PM-2026-009]] [[glossary|Glossary]]",
+    lenient_refs=true,
+  )
+  assert_eq(refs, [])
+  assert_eq(bad, [])
+  assert_eq(inlines, [@ir.Inline::Text("[[PM-2026-009]] [[glossary|Glossary]]")])
+}
+
+///|
+test "parse_markdown lenient_refs preserves leading bang before wikilink" {
+  let body = "![[000002]]\n\n![[000003|Diagram]]"
+  let parsed = @markdown.parse_markdown(body, lenient_refs=true)
+  assert_eq(parsed.adr_refs, ["000002", "000003"])
+  assert_eq(parsed.invalid_adr_refs, [])
+  assert_eq(parsed.literal_refs, [])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Paragraph(
+      inlines=[@ir.Inline::Text("!"), @ir.Inline::AdrRef("000002")],
+      span={ line: 1, col: 1, },
+    ),
+    @markdown.RawBlock::Paragraph(
+      inlines=[
+        @ir.Inline::Text("!"),
+        @ir.Inline::LabeledAdrRef(id="000003", label="Diagram"),
+      ],
+      span={ line: 3, col: 1, },
+    ),
+  ])
+
+  let (inlines, refs, bad) = @markdown.parse_inlines(
+    "![[000002]]",
+    lenient_refs=true,
+  )
+  assert_eq(refs, ["000002"])
+  assert_eq(bad, [])
+  assert_eq(inlines, [@ir.Inline::Text("!"), @ir.Inline::AdrRef("000002")])
+}
+
+///|
+test "parse_markdown lenient_refs parses escaped pipe inside GFM table cell wikilink" {
+  let body = "| Ref | Note |\n| --- | --- |\n| [[000001\\|label]] | ok |"
+  let parsed = @markdown.parse_markdown(body, lenient_refs=true)
+  assert_eq(parsed.adr_refs, ["000001"])
+  assert_eq(parsed.invalid_adr_refs, [])
+  assert_eq(parsed.literal_refs, [])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Table(
+      headers=[[@ir.Inline::Text("Ref")], [@ir.Inline::Text("Note")]],
+      rows=[
+        [
+          [@ir.Inline::LabeledAdrRef(id="000001", label="label")],
+          [@ir.Inline::Text("ok")],
+        ],
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+}
+
+///|
+test "parse_markdown lenient_refs applies uniformly across blocks and skips code" {
+  let body =
+    #|## Heading [[000001|H]] [[PM-2026-001]]
+    #|
+    #|Paragraph **[[000002|S]]** and [[PM-2026-002]] with `[[000005|C]] [[PM-2026-005]] [[123]]`.
+    #|
+    #|- Bullet [[000003|B]] [[PM-2026-003]]
+    #|
+    #|1. Ordered [[000004|O]] [[PM-2026-004]]
+    #|
+    #|```
+    #|[[000006|F]] [[PM-2026-006]] [[456]]
+    #|```
+  let parsed = @markdown.parse_markdown(body, lenient_refs=true)
+  assert_eq(parsed.adr_refs, ["000001", "000002", "000003", "000004"])
+  assert_eq(parsed.literal_refs, [
+    "[[PM-2026-001]]", "[[PM-2026-002]]", "[[PM-2026-003]]", "[[PM-2026-004]]",
+  ])
+  assert_eq(parsed.invalid_adr_refs, [])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Heading(
+      level=2,
+      text=[
+        @ir.Inline::Text("Heading "),
+        @ir.Inline::LabeledAdrRef(id="000001", label="H"),
+        @ir.Inline::Text(" [[PM-2026-001]]"),
+      ],
+      raw_text="Heading [[000001|H]] [[PM-2026-001]]",
+      span={ line: 1, col: 1, },
+    ),
+    @markdown.RawBlock::Paragraph(
+      inlines=[
+        @ir.Inline::Text("Paragraph "),
+        @ir.Inline::Strong([@ir.Inline::LabeledAdrRef(id="000002", label="S")]),
+        @ir.Inline::Text(" and [[PM-2026-002]] with "),
+        @ir.Inline::Code("[[000005|C]] [[PM-2026-005]] [[123]]"),
+        @ir.Inline::Text("."),
+      ],
+      span={ line: 3, col: 1, },
+    ),
+    @markdown.RawBlock::BulletList(
+      items=[
+        {
+          inlines: [
+            @ir.Inline::Text("Bullet "),
+            @ir.Inline::LabeledAdrRef(id="000003", label="B"),
+            @ir.Inline::Text(" [[PM-2026-003]]"),
+          ],
+          children: [],
+          span: { line: 5, col: 1, },
+        },
+      ],
+      span={ line: 5, col: 1, },
+    ),
+    @markdown.RawBlock::OrderedList(
+      items=[
+        {
+          inlines: [
+            @ir.Inline::Text("Ordered "),
+            @ir.Inline::LabeledAdrRef(id="000004", label="O"),
+            @ir.Inline::Text(" [[PM-2026-004]]"),
+          ],
+          children: [],
+          span: { line: 7, col: 1, },
+        },
+      ],
+      span={ line: 7, col: 1, },
+    ),
+    @markdown.RawBlock::CodeBlock(
+      lang="",
+      code="[[000006|F]] [[PM-2026-006]] [[456]]",
+      span={ line: 9, col: 1, },
+    ),
+  ])
+}
+
+///|
+test "parse_markdown lenient_refs handles adjacent tokens and trailing text" {
+  let body = "[[000001|Ref]]tail [[PM-2026-009]]tail [[000001]][[000002|Two]] [[PM-2026-001]][[000003]]"
+  let parsed = @markdown.parse_markdown(body, lenient_refs=true)
+  assert_eq(parsed.adr_refs, ["000001", "000002", "000003"])
+  assert_eq(parsed.invalid_adr_refs, [])
+  assert_eq(parsed.literal_refs, ["[[PM-2026-001]]", "[[PM-2026-009]]"])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Paragraph(
+      inlines=[
+        @ir.Inline::LabeledAdrRef(id="000001", label="Ref"),
+        @ir.Inline::Text("tail [[PM-2026-009]]tail "),
+        @ir.Inline::AdrRef("000001"),
+        @ir.Inline::LabeledAdrRef(id="000002", label="Two"),
+        @ir.Inline::Text(" [[PM-2026-001]]"),
+        @ir.Inline::AdrRef("000003"),
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+
+  let (inlines, refs, bad) = @markdown.parse_inlines(
+    "[[000001|Ref]]tail [[000002]][[000003|Two]]",
+    lenient_refs=true,
+  )
+  assert_eq(refs, ["000001", "000002", "000003"])
+  assert_eq(bad, [])
+  assert_eq(inlines, [
+    @ir.Inline::LabeledAdrRef(id="000001", label="Ref"),
+    @ir.Inline::Text("tail "),
+    @ir.Inline::AdrRef("000002"),
+    @ir.Inline::LabeledAdrRef(id="000003", label="Two"),
+  ])
+}
+
+///|
+test "parse_markdown lenient_refs handles long line of [[x]] tokens in linear time" {
+  let buf = StringBuilder(capacity=52000)
+  for _ in 0..<10000 {
+    buf.write_string("[[x]]")
+  }
+  let line = buf.to_string()
+  let parsed = @markdown.parse_markdown(line, lenient_refs=true)
+  assert_eq(parsed.blocks.length(), 1)
+  assert_eq(parsed.adr_refs, [])
+  assert_eq(parsed.invalid_adr_refs, [])
+  assert_eq(parsed.literal_refs, ["[[x]]"])
+
+  let (inlines, refs, bad) = @markdown.parse_inlines(line, lenient_refs=true)
+  assert_eq(inlines.length(), 1)
+  assert_eq(refs, [])
+  assert_eq(bad, [])
+}
+
+///|
+test "parse_markdown default lenient_refs=false keeps legacy invalid_adr_refs and empty literal_refs" {
+  let body = "[[PM-2026-009]] and [[000001|x]]"
+  let parsed = @markdown.parse_markdown(body)
+  assert_eq(parsed.adr_refs, [])
+  assert_eq(parsed.literal_refs, [])
+  assert_eq(parsed.invalid_adr_refs, [
+    { raw: "[[PM-2026-009]]", span: { line: 1, col: 1, }, },
+    { raw: "[[000001|x]]", span: { line: 1, col: 21, }, },
+  ])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Paragraph(
+      inlines=[@ir.Inline::Text("[[PM-2026-009]] and [[000001|x]]")],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+
+  let (inlines, refs, bad) = @markdown.parse_inlines(body)
+  assert_eq(refs, [])
+  assert_eq(bad, [
+    { raw: "[[PM-2026-009]]", span: { line: 1, col: 1, }, },
+    { raw: "[[000001|x]]", span: { line: 1, col: 21, }, },
+  ])
+  assert_eq(inlines, [@ir.Inline::Text("[[PM-2026-009]] and [[000001|x]]")])
+}
+
+///|
+test "parse_markdown lenient_refs trims full-width and no-break spaces around target and label" {
+  let body = "[[\u{3000}000001\u{3000}]] [[000002|\u{3000}Core\u{00A0}]] [[000003|\u{3000}]] [[ADR-000004\u{3000}#Decision]]"
+  let parsed = @markdown.parse_markdown(body, lenient_refs=true)
+  assert_eq(parsed.adr_refs, ["000001", "000002", "000003", "000004"])
+  assert_eq(parsed.literal_refs, [])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Paragraph(
+      inlines=[
+        @ir.Inline::AdrRef("000001"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="000002", label="Core"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::AdrRef("000003"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(
+          id="000004",
+          label="ADR-000004\u{3000}#Decision",
+        ),
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+}

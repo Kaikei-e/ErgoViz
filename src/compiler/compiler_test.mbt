@@ -1489,3 +1489,485 @@ test "compile extracts Japanese bold-lead slots, deduplicates unknowns, and nest
   // Bold-lead Losses feeds has_cons_tradeoffs, suppressing uncritical verdict audit notice.
   assert_false(contains_str(body, "ev-audit-notice"))
 }
+
+///|
+fn realistic_corpus_config() -> String {
+  (
+    #|preset: adr
+    #|id_width: 6
+    #|status_values: [proposed, accepted, superseded, withdrawn]
+    #|sections: { required: ["Status", "Context", "Decision", "Consequences"], level: 2, ordered: true }
+    #|edges: [{ key: depends-on }, { key: supersedes }, { key: amends }]
+    #|fields: { title: { required: true }, date: { required: true }, affected_services: { type: list, required: true, min_items: 1 }, tags: { type: list } }
+    #|
+  )
+}
+
+///|
+fn realistic_corpus_doc() -> String {
+  (
+    #|---
+    #|title: Migrate session tokens to stateless JWT
+    #|date: 2026-06-15
+    #|status: accepted
+    #|affected_services:
+    #|  - auth-gateway
+    #|  - session-store
+    #|decision-makers:
+    #|  - Alice
+    #|  - Bob
+    #|contacts:
+    #|  # primary owners
+    #|  - name: Aoi
+    #|    role: lead
+    #|amends:
+    #|  - "000002"
+    #|tags:
+    #|  - auth
+    #|  - security
+    #|---
+    #|# ADR-000010: Migrate session tokens to stateless JWT
+    #|
+    #|## Status
+    #|
+    #|Accepted.
+    #|
+    #|## Context
+    #|
+    #|Builds on [[000002|Login flow]] and [[ADR-000003]] (see ![[000004]] and ticket [[PM-2026-009]]).
+    #|
+    #|## Decision
+    #|
+    #|Issue short-lived signed tokens at the edge gateway.
+    #|
+    #|## Consequences
+    #|
+    #|### Pros
+    #|
+    #|- Lower lookup latency at the API gateway.
+    #|
+    #|### Cons / Tradeoffs
+    #|
+    #|- Token revocation relies on short TTL windows.
+    #|
+  )
+}
+
+///|
+test "compile_with_config realistic corpus renders Other frontmatter, lenient refs, and custom edges" {
+  let html = match
+    @compiler.compile_with_config(
+      realistic_corpus_doc(),
+      realistic_corpus_config(),
+      @ir.RenderOptions::default(),
+    ) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  assert_eq(find_duplicate_html_id(html), None)
+  assert_false(contains_ci(html, "style="))
+  let body = extract_body(html)
+
+  // Labeled, prefixed, !-prefixed, and literal non-ADR refs.
+  assert_true(
+    contains_str(
+      body, "<a class=\"ev-adr-ref\" href=\"#ev-ref-000002\">Login flow</a>",
+    ),
+  )
+  assert_true(
+    contains_str(
+      body, "<a class=\"ev-adr-ref\" href=\"#ev-ref-000003\">ADR-000003</a>",
+    ),
+  )
+  assert_true(
+    contains_str(
+      body, "!<a class=\"ev-adr-ref\" href=\"#ev-ref-000004\">000004</a>",
+    ),
+  )
+  assert_true(contains_str(body, "[[PM-2026-009]]"))
+  assert_false(contains_str(body, "href=\"#ev-ref-PM-2026-009\""))
+
+  // Exact three related rows: ev-ref-000002, ev-ref-000003, ev-ref-000004.
+  let ref_table = match
+    extract_between(body, "<table class=\"ev-ref-table\">", "</table>") {
+    Some(t) => t
+    None => fail("missing ev-ref-table")
+  }
+  let ref_tbody = match extract_between(ref_table, "<tbody>", "</tbody>") {
+    Some(tb) => tb
+    None => fail("missing tbody in ev-ref-table")
+  }
+  assert_eq(count_substr(ref_tbody, "<tr "), 3)
+  assert_true(contains_str(ref_tbody, "id=\"ev-ref-000002\""))
+  assert_true(contains_str(ref_tbody, "id=\"ev-ref-000003\""))
+  assert_true(contains_str(ref_tbody, "id=\"ev-ref-000004\""))
+
+  // Index has Other frontmatter link after Related ADRs.
+  let index_nav = match
+    extract_between(body, "<nav class=\"ev-index\"", "</nav>") {
+    Some(n) => n
+    None => fail("missing ev-index nav")
+  }
+  let rel_idx_pos = find_substr(
+    index_nav, "<li><a class=\"ev-index-link\" href=\"#ev-related\">Related ADRs</a></li>",
+    0,
+  )
+  let other_idx_pos = find_substr(
+    index_nav, "<li><a class=\"ev-index-link\" href=\"#ev-other-frontmatter\">Other frontmatter</a></li>",
+    0,
+  )
+  assert_true(rel_idx_pos >= 0)
+  assert_true(other_idx_pos > rel_idx_pos)
+
+  // Other frontmatter section sits after Related ADRs and before footer.
+  let rel_sec_pos = find_substr(body, "id=\"ev-related\"", 0)
+  let other_sec_marker = "<section class=\"ev-section\"><h2 class=\"ev-section-title\" id=\"ev-other-frontmatter\">Other frontmatter</h2><ul class=\"ev-list ev-lead-list\">"
+  let other_sec_pos = find_substr(body, other_sec_marker, 0)
+  let foot_pos = find_substr(body, "<footer class=\"ev-foot\">", 0)
+  assert_true(rel_sec_pos >= 0)
+  assert_true(other_sec_pos > rel_sec_pos)
+  assert_true(foot_pos > other_sec_pos)
+
+  let other_sec = match extract_between(body, other_sec_marker, "</section>") {
+    Some(s) => s
+    None => fail("missing Other frontmatter section")
+  }
+  let pos_services = find_substr(
+    other_sec, "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>affected_services</strong></div><div class=\"ev-lead-val\"><p class=\"ev-paragraph\"><code class=\"ev-inline-code\">auth-gateway</code>, <code class=\"ev-inline-code\">session-store</code></p></div></li>",
+    0,
+  )
+  let pos_makers = find_substr(
+    other_sec, "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>decision-makers</strong></div><div class=\"ev-lead-val\"><p class=\"ev-paragraph\"><code class=\"ev-inline-code\">Alice</code>, <code class=\"ev-inline-code\">Bob</code></p></div></li>",
+    0,
+  )
+  let pos_contacts = find_substr(
+    other_sec, "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>contacts</strong></div><div class=\"ev-lead-val\"><pre class=\"ev-code-block\"><code>  - name: Aoi\n    role: lead</code></pre></div></li>",
+    0,
+  )
+  let pos_amends = find_substr(
+    other_sec, "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>amends</strong></div><div class=\"ev-lead-val\"><p class=\"ev-paragraph\"><code class=\"ev-inline-code\">000002</code></p></div></li>",
+    0,
+  )
+  assert_true(pos_services >= 0)
+  assert_true(pos_makers > pos_services)
+  assert_true(pos_contacts > pos_makers)
+  assert_true(pos_amends > pos_contacts)
+  assert_false(contains_str(other_sec, "<strong>title</strong>"))
+  assert_false(contains_str(other_sec, "<strong>date</strong>"))
+  assert_false(contains_str(other_sec, "<strong>status</strong>"))
+  assert_false(contains_str(other_sec, "<strong>tags</strong>"))
+}
+
+///|
+test "compile_with_config treats misspelled supercedes key as Other frontmatter without Supersedes header edge" {
+  let doc =
+    #|---
+    #|title: Misspelled edge stays in Other frontmatter
+    #|date: 2026-06-15
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|supercedes: ["000002"]
+    #|---
+    #|## Status
+    #|Proposed.
+    #|
+    #|## Context
+    #|Ctx.
+    #|
+    #|## Decision
+    #|Dec.
+    #|
+    #|## Consequences
+    #|Cons.
+    #|
+  let html = match
+    @compiler.compile_with_config(
+      doc,
+      ergoviz_config_yaml(),
+      @ir.RenderOptions::default(),
+    ) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  let body = extract_body(html)
+  let header = match
+    extract_between(body, "<header class=\"ev-lineage", "</header>") {
+    Some(h) => h
+    None => fail("missing ev-lineage header")
+  }
+  assert_false(contains_str(header, "ev-edge-supersedes"))
+  assert_false(contains_str(header, "Supersedes"))
+
+  let other_sec = match
+    extract_between(body, "id=\"ev-other-frontmatter\"", "</section>") {
+    Some(s) => s
+    None => fail("missing Other frontmatter section")
+  }
+  assert_true(
+    contains_str(
+      other_sec, "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>supercedes</strong></div><div class=\"ev-lead-val\"><p class=\"ev-paragraph\"><code class=\"ev-inline-code\">000002</code></p></div></li>",
+    ),
+  )
+}
+
+///|
+test "compile_with_config fail-closed rejects wrong ref digits, duplicate undeclared key, missing required field, and multiline flow mapping" {
+  let cfg =
+    #|preset: adr
+    #|id_width: 6
+    #|sections:
+    #|  required: ["Status", "Context", "Decision", "Consequences"]
+    #|  level: 2
+    #|  ordered: true
+    #|fields:
+    #|  title:
+    #|    required: true
+    #|  date:
+    #|    required: true
+    #|  affected_services:
+    #|    type: list
+    #|    required: true
+    #|    min_items: 1
+    #|
+  let opts = @ir.RenderOptions::default()
+
+  // 1. Wrong digit count in a reference (5 digits under id_width: 6).
+  let wrong_digits_doc =
+    #|---
+    #|title: Wrong digit count ref
+    #|date: 2026-06-15
+    #|status: proposed
+    #|affected_services: [auth-gateway]
+    #|---
+    #|## Status
+    #|Proposed.
+    #|## Context
+    #|See [[12345]] for details.
+    #|## Decision
+    #|Dec.
+    #|## Consequences
+    #|Cons.
+    #|
+  match @compiler.compile_with_config(wrong_digits_doc, cfg, opts) {
+    Ok(_) => fail("expected E_INVALID_ADR_REF without HTML")
+    Err(diags) => assert_true(has_diag_code(diags, "E_INVALID_ADR_REF"))
+  }
+
+  // 2. Duplicate undeclared key in frontmatter.
+  let dup_undeclared_doc =
+    #|---
+    #|title: Duplicate undeclared key
+    #|date: 2026-06-15
+    #|status: proposed
+    #|affected_services: [auth-gateway]
+    #|reviewer: Alice
+    #|reviewer: Bob
+    #|---
+    #|## Status
+    #|Proposed.
+    #|## Context
+    #|Ctx.
+    #|## Decision
+    #|Dec.
+    #|## Consequences
+    #|Cons.
+    #|
+  match @compiler.compile_with_config(dup_undeclared_doc, cfg, opts) {
+    Ok(_) => fail("expected E_YAML_DUPLICATE_KEY without HTML")
+    Err(diags) => assert_true(has_diag_code(diags, "E_YAML_DUPLICATE_KEY"))
+  }
+
+  // 3. Missing required declared field (affected_services).
+  let missing_req_doc =
+    #|---
+    #|title: Missing required field
+    #|date: 2026-06-15
+    #|status: proposed
+    #|---
+    #|## Status
+    #|Proposed.
+    #|## Context
+    #|Ctx.
+    #|## Decision
+    #|Dec.
+    #|## Consequences
+    #|Cons.
+    #|
+  match @compiler.compile_with_config(missing_req_doc, cfg, opts) {
+    Ok(_) => fail("expected E_FM_MISSING_FIELD without HTML")
+    Err(diags) => assert_true(has_diag_code(diags, "E_FM_MISSING_FIELD"))
+  }
+
+  // 4. Multi-line flow mapping in the config.
+  let multiline_flow_cfg =
+    #|preset: adr
+    #|id_width: 6
+    #|sections: {
+    #|  level: 2,
+    #|  ordered: true
+    #|}
+    #|
+  let minimal_doc =
+    #|---
+    #|title: Minimal valid doc
+    #|date: 2026-06-15
+    #|status: proposed
+    #|---
+    #|## Status
+    #|Proposed.
+    #|## Context
+    #|Ctx.
+    #|## Decision
+    #|Dec.
+    #|## Consequences
+    #|Cons.
+    #|
+  match @compiler.compile_with_config(minimal_doc, multiline_flow_cfg, opts) {
+    Ok(_) => fail("expected E_YAML_UNCLOSED_MAPPING without HTML")
+    Err(diags) => assert_true(has_diag_code(diags, "E_YAML_UNCLOSED_MAPPING"))
+  }
+}
+
+///|
+test "compile_with_config without config rejects custom corpus doc with E_FM_UNKNOWN_KEY and E_INVALID_ADR_REF" {
+  match
+    @compiler.compile_with_config(
+      realistic_corpus_doc(),
+      "",
+      @ir.RenderOptions::default(),
+    ) {
+    Ok(_) =>
+      fail("expected E_FM_UNKNOWN_KEY and E_INVALID_ADR_REF without config")
+    Err(diags) => {
+      assert_true(has_diag_code(diags, "E_FM_UNKNOWN_KEY"))
+      assert_true(has_diag_code(diags, "E_INVALID_ADR_REF"))
+    }
+  }
+}
+
+///|
+test "compile_with_config parity with ergoviz_config_yaml for expand_all false and true without Other frontmatter" {
+  let src = base_valid_adr()
+  let opts_list : Array[@ir.RenderOptions] = [
+    @ir.RenderOptions::default(),
+    { expand_all: true, },
+  ]
+  for opts in opts_list {
+    let without_cfg = match @compiler.compile_with_config(src, "", opts) {
+      Ok(h) => h
+      Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+    }
+    let with_cfg = match
+      @compiler.compile_with_config(src, ergoviz_config_yaml(), opts) {
+      Ok(h) => h
+      Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+    }
+    assert_eq(with_cfg, without_cfg)
+    assert_false(contains_str(with_cfg, "ev-other-frontmatter"))
+    assert_false(contains_str(with_cfg, "Other frontmatter"))
+  }
+}
+
+///|
+test "compile_with_config escapes </style><script> XSS in extra frontmatter keys, values, and labeled refs" {
+  let cfg =
+    #|preset: adr
+    #|id_width: 6
+    #|sections:
+    #|  required: ["Status", "Context", "Decision", "Consequences"]
+    #|  level: 2
+    #|  ordered: true
+    #|fields:
+    #|  title:
+    #|    required: true
+    #|  date:
+    #|    required: true
+    #|  tags:
+    #|    type: list
+    #|
+  let xss_doc =
+    #|---
+    #|title: XSS escaping under config
+    #|date: 2026-06-15
+    #|status: proposed
+    #|"key</style><script>alert(1)</script>": "val</style><script>alert(2)</script>"
+    #|xss_list:
+    #|  - "item</style><script>alert(3)</script>"
+    #|xss_raw:
+    #|  - note: "</style><script>alert(4)</script>"
+    #|---
+    #|## Status
+    #|Proposed.
+    #|
+    #|## Context
+    #|See [[000002|</style><script>alert(5)</script>]].
+    #|
+    #|## Decision
+    #|Escape all user-controlled text.
+    #|
+    #|## Consequences
+    #|No inline script execution.
+    #|
+  let html = match
+    @compiler.compile_with_config(xss_doc, cfg, @ir.RenderOptions::default()) {
+    Ok(h) => h
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+  assert_eq(find_duplicate_html_id(html), None)
+  assert_false(contains_ci(html, "<script"))
+  assert_eq(count_substr(html, "</style>"), 1)
+  let body = extract_body(html)
+  assert_false(contains_ci(body, "</style>"))
+  assert_true(
+    contains_str(body, "key&lt;/style&gt;&lt;script&gt;alert(1)&lt;/script&gt;"),
+  )
+  assert_true(
+    contains_str(body, "val&lt;/style&gt;&lt;script&gt;alert(2)&lt;/script&gt;"),
+  )
+  assert_true(
+    contains_str(
+      body, "item&lt;/style&gt;&lt;script&gt;alert(3)&lt;/script&gt;",
+    ),
+  )
+  assert_true(
+    contains_str(body, "&lt;/style&gt;&lt;script&gt;alert(4)&lt;/script&gt;"),
+  )
+  assert_true(
+    contains_str(body, "&lt;/style&gt;&lt;script&gt;alert(5)&lt;/script&gt;"),
+  )
+}
+
+///|
+test "compile_with_config keeps a labelled reference in a bold lead when the label has full-width spaces" {
+  let doc =
+    #|---
+    #|title: Full-width spaces in a label
+    #|date: 2026-06-15
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|---
+    #|## Status
+    #|Proposed.
+    #|## Context
+    #|- **[[000002|　Core　]]**: details
+    #|- **Other**: more
+    #|## Decision
+    #|Dec.
+    #|## Consequences
+    #|Cons.
+    #|
+  match
+    @compiler.compile_with_config(
+      doc,
+      ergoviz_config_yaml(),
+      @ir.RenderOptions::default(),
+    ) {
+    Ok(html) =>
+      assert_true(
+        contains_str(
+          html, "<strong><a class=\"ev-adr-ref\" href=\"#ev-ref-000002\">Core</a></strong>",
+        ),
+      )
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+}

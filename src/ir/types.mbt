@@ -79,6 +79,8 @@ pub(all) struct CorpusSchema {
   section_level : Int32
   sections_ordered : Bool
   required_sections : Array[Array[String]]
+  /// True when parsed from a supplied docdag.yaml; relaxes input checks.
+  from_config : Bool
 }
 
 ///|
@@ -102,7 +104,25 @@ pub fn CorpusSchema::default_profile_a() -> CorpusSchema {
     section_level: 2,
     sections_ordered: true,
     required_sections: [["Status"], ["Context"], ["Decision"], ["Consequences"]],
+    from_config: false,
   }
+}
+
+///|
+/// Frontmatter value kept as written because the compiler does not interpret it; `Raw` holds source lines of a nested value.
+#derive(Eq, Debug)
+pub(all) enum ExtraValue {
+  Scalar(String)
+  Items(Array[String])
+  Raw(String)
+}
+
+///|
+/// Uninterpreted frontmatter key-value entry kept as written.
+#derive(Eq, Debug)
+pub(all) struct ExtraField {
+  key : String
+  value : ExtraValue
 }
 
 ///|
@@ -116,6 +136,7 @@ pub(all) struct Frontmatter {
   tags : Array[String]
   depends_on : Array[String]
   supersedes : Array[String]
+  extra_fields : Array[ExtraField]
 }
 
 ///|
@@ -424,6 +445,7 @@ pub(all) enum Inline {
   Emphasis(Array[Inline])
   Link(text~ : Array[Inline], url~ : String)
   AdrRef(String)
+  LabeledAdrRef(id~ : String, label~ : String)
 }
 
 ///|
@@ -530,5 +552,7 @@ pub(all) struct DocumentIR {
   cons_tradeoffs : Array[Block]
   risks : Array[Block]
   adr_refs : Array[String]
+  /// Bracketed tokens such as `[[PM-2026-009]]` kept as literal text because they are not ADR IDs (deduplicated, sorted).
+  literal_refs : Array[String]
   audit : AuditSummary
 }

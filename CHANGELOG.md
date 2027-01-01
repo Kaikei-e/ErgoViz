@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Repositories can pass the `docdag.yaml` they already use with DocDag. Output
+without a `docdag.yaml` is unchanged.
+
+### Added
+
+- `Other frontmatter` section at the end of the page, with every key that has no
+  other place on it, as written and in source order.
+- With a `docdag.yaml`, references can have an `ADR-` prefix, a `#heading`, or a
+  `|label`. Tokens that are not ADR IDs, such as `[[PM-2026-009]]`, stay in the
+  text.
+- One-line flow mappings such as `date: {required: true}` in `docdag.yaml`. They
+  are still rejected in frontmatter and `ev-*` blocks.
+
+### Changed
+
+- With a `docdag.yaml`, undeclared frontmatter keys are accepted instead of
+  failing with `E_FM_UNKNOWN_KEY`, fields without `type: list` may hold lists or
+  nested values unless they are required, and a single value in a `type: list`
+  field counts as a list of one.
+- MoonBit API: `CorpusSchema`, `Frontmatter`, and `DocumentIR` have new fields
+  and `Inline` has a new case, so code that builds or matches them needs an
+  update.
+
 ## [0.3.0] - 2027-01-01
 
 The compiled document is redesigned as one continuous page. Input format, Plane 1

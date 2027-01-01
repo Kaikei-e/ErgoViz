@@ -274,6 +274,7 @@ fn sample_frontmatter(
     tags: ["html", "csp"],
     depends_on,
     supersedes,
+    extra_fields: [],
   }
 }
 
@@ -319,6 +320,7 @@ fn minimal_doc(
     cons_tradeoffs,
     risks,
     adr_refs,
+    literal_refs: [],
     audit,
   }
 }
@@ -540,6 +542,7 @@ test "render_html neutralizes XSS and RAWTEXT style breakout payloads across all
     tags: ["tag-" + payload],
     depends_on: ["000001" + payload],
     supersedes: ["000002" + payload],
+    extra_fields: [],
   }
   let cmp : @ir.CompareBlock = {
     options: [

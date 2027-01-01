@@ -49,6 +49,7 @@ pub(all) struct InvalidAdrRef {
 pub(all) struct ParsedMarkdown {
   blocks : Array[RawBlock]
   adr_refs : Array[String]
+  literal_refs : Array[String]
   invalid_adr_refs : Array[InvalidAdrRef]
   unclosed_fence : @ir.Span?
 }

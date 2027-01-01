@@ -52,6 +52,7 @@ priv struct Parser {
   mut pos : Int32
   base_col : Int32
   errors : Array[YamlError]
+  allow_flow_mappings : Bool
 }
 
 ///|
@@ -193,7 +194,7 @@ fn is_mapping_start(chars : Array[Char], start : Int32) -> Bool {
     return false
   }
   let ch = chars[start]
-  if ch == '[' || forbidden_indicator_msg(ch) is Some(_) {
+  if ch == '[' || ch == '{' || forbidden_indicator_msg(ch) is Some(_) {
     return false
   }
   if ch == '"' || ch == '\'' {
@@ -376,13 +377,19 @@ fn Parser::parse_plain_scalar(
       break
     }
     if in_flow {
-      if ch == ',' || ch == ']' {
+      if ch == ',' || ch == ']' || (self.allow_flow_mappings && ch == '}') {
         break
       }
       if ch == '{' {
-        self.push_err(
-          "E_YAML_FORBIDDEN_FEATURE", line_no, raw_end, "flow mappings ('{') are forbidden in strict YAML subset",
-        )
+        if self.allow_flow_mappings {
+          self.push_err(
+            "E_YAML_SYNTAX", line_no, raw_end, "unexpected flow indicator in plain scalar",
+          )
+        } else {
+          self.push_err(
+            "E_YAML_FORBIDDEN_FEATURE", line_no, raw_end, "flow mappings ('{') are forbidden in strict YAML subset",
+          )
+        }
         return None
       }
       if ch == '}' || ch == '[' {
@@ -428,6 +435,30 @@ fn Parser::check_trailing(
 }
 
 ///|
+fn Parser::parse_flow_value(
+  self : Parser,
+  line_no : Int32,
+  chars : Array[Char],
+  start : Int32,
+  depth : Int32,
+) -> (YamlNode, Int32)? {
+  let ch = chars[start]
+  if ch == '[' {
+    self.parse_flow_sequence(line_no, chars, start, depth)
+  } else if self.allow_flow_mappings && ch == '{' {
+    self.parse_flow_mapping(line_no, chars, start, depth)
+  } else {
+    let scalar = if ch == '"' || ch == '\'' {
+      self.parse_quoted(line_no, chars, start)
+    } else {
+      self.parse_plain_scalar(line_no, chars, start, true)
+    }
+    guard scalar is Some((s, end_i)) else { return None }
+    Some(({ value: Scalar(s), span: self.span(line_no, start), }, end_i))
+  }
+}
+
+///|
 fn Parser::parse_flow_sequence(
   self : Parser,
   line_no : Int32,
@@ -454,27 +485,17 @@ fn Parser::parse_flow_sequence(
   }
   let items : Array[YamlNode] = []
   while true {
-    if chars[i] == ',' || chars[i] == ']' {
+    if chars[i] == ',' ||
+      chars[i] == ']' ||
+      (self.allow_flow_mappings && chars[i] == '}') {
       self.push_err(
         "E_YAML_SYNTAX", line_no, i, "expected item in flow sequence",
       )
       return None
     }
-    let item_start = i
-    let (node, next_i) = if chars[i] == '[' {
-      guard self.parse_flow_sequence(line_no, chars, i, next_depth)
-        is Some(pair) else {
-        return None
-      }
-      pair
-    } else {
-      let scalar = if chars[i] == '"' || chars[i] == '\'' {
-        self.parse_quoted(line_no, chars, i)
-      } else {
-        self.parse_plain_scalar(line_no, chars, i, true)
-      }
-      guard scalar is Some((s, end_i)) else { return None }
-      ({ value: Scalar(s), span: self.span(line_no, item_start), }, end_i)
+    guard self.parse_flow_value(line_no, chars, i, next_depth)
+      is Some((node, next_i)) else {
+      return None
     }
     items.push(node)
     i = skip_ws(chars, next_i)
@@ -509,6 +530,238 @@ fn Parser::parse_flow_sequence(
 }
 
 ///|
+fn Parser::parse_flow_key(
+  self : Parser,
+  line_no : Int32,
+  chars : Array[Char],
+  map_start : Int32,
+  key_start : Int32,
+) -> (String, Int32)? {
+  let len = chars.length()
+  let ch = chars[key_start]
+  if ch == '{' || ch == '[' {
+    self.push_err(
+      "E_YAML_SYNTAX", line_no, key_start, "unexpected flow indicator in mapping key",
+    )
+    return None
+  }
+  if forbidden_indicator_msg(ch) is Some(msg) {
+    self.push_err("E_YAML_FORBIDDEN_FEATURE", line_no, key_start, msg)
+    return None
+  }
+  if ch == '?' && (key_start + 1 >= len || is_ws(chars[key_start + 1])) {
+    self.push_err(
+      "E_YAML_FORBIDDEN_FEATURE", line_no, key_start, "explicit complex keys ('?') are forbidden in strict YAML subset",
+    )
+    return None
+  }
+  if ch == '"' || ch == '\'' {
+    guard self.parse_quoted(line_no, chars, key_start) is Some((k, after_key)) else {
+      return None
+    }
+    let c = skip_ws(chars, after_key)
+    if c >= len || (c > after_key && chars[c] == '#') {
+      self.push_err(
+        "E_YAML_UNCLOSED_MAPPING", line_no, map_start, "unclosed flow mapping '{'",
+      )
+      return None
+    }
+    if chars[c] != ':' {
+      self.push_err(
+        "E_YAML_SYNTAX", line_no, c, "expected ':' after quoted mapping key",
+      )
+      return None
+    }
+    if c + 1 >= len {
+      self.push_err(
+        "E_YAML_UNCLOSED_MAPPING", line_no, map_start, "unclosed flow mapping '{'",
+      )
+      return None
+    }
+    if !is_ws(chars[c + 1]) {
+      self.push_err(
+        "E_YAML_SYNTAX", line_no, c, "expected whitespace after ':' in flow mapping",
+      )
+      return None
+    }
+    return Some((k, c))
+  }
+  // Scan character by character so parsing one line stays linear.
+  let mut i = key_start
+  let mut first_nospace_colon : Int32 = -1
+  while i < len {
+    let cur = chars[i]
+    if cur == '#' && i > key_start && is_ws(chars[i - 1]) {
+      self.push_err(
+        "E_YAML_UNCLOSED_MAPPING", line_no, map_start, "unclosed flow mapping '{'",
+      )
+      return None
+    }
+    if cur == ':' {
+      if i + 1 >= len || is_ws(chars[i + 1]) {
+        let mut key_end = i
+        while key_end > key_start && is_ws(chars[key_end - 1]) {
+          key_end -= 1
+        }
+        if key_end == key_start {
+          self.push_err(
+            "E_YAML_SYNTAX", line_no, key_start, "empty mapping key",
+          )
+          return None
+        }
+        if chars[key_end - 1] == ':' {
+          self.push_err(
+            "E_YAML_UNQUOTED_COLON",
+            line_no,
+            key_end - 1,
+            "unquoted mapping key ending with ':' must be quoted",
+          )
+          return None
+        }
+        let k = slice_chars(chars, key_start, key_end)
+        if k == "<<" {
+          self.push_err(
+            "E_YAML_FORBIDDEN_FEATURE", line_no, key_start, "merge keys ('<<') are forbidden in strict YAML subset",
+          )
+          return None
+        }
+        return Some((k, i))
+      }
+      if first_nospace_colon < 0 {
+        first_nospace_colon = i
+      }
+    } else if cur == ',' || cur == '}' {
+      if first_nospace_colon >= 0 {
+        self.push_err(
+          "E_YAML_SYNTAX", line_no, first_nospace_colon, "expected whitespace after ':' in flow mapping",
+        )
+      } else {
+        self.push_err(
+          "E_YAML_SYNTAX", line_no, i, "expected ':' in flow mapping entry",
+        )
+      }
+      return None
+    } else if cur == '[' || cur == ']' || cur == '{' {
+      self.push_err(
+        "E_YAML_SYNTAX", line_no, i, "unexpected flow indicator in mapping key",
+      )
+      return None
+    }
+    i += 1
+  }
+  self.push_err(
+    "E_YAML_UNCLOSED_MAPPING", line_no, map_start, "unclosed flow mapping '{'",
+  )
+  None
+}
+
+///|
+fn Parser::parse_flow_mapping(
+  self : Parser,
+  line_no : Int32,
+  chars : Array[Char],
+  start : Int32,
+  depth : Int32,
+) -> (YamlNode, Int32)? {
+  let next_depth = depth + 1
+  if !self.check_depth(next_depth, line_no, start) {
+    return None
+  }
+  let len = chars.length()
+  let mut i = skip_ws(chars, start + 1)
+  if i >= len || (i > start + 1 && chars[i] == '#') {
+    self.push_err(
+      "E_YAML_UNCLOSED_MAPPING", line_no, start, "unclosed flow mapping '{'",
+    )
+    return None
+  }
+  if chars[i] == '}' {
+    return Some(
+      ({ value: Mapping([]), span: self.span(line_no, start), }, i + 1),
+    )
+  }
+  let entries : Array[YamlKeyValue] = []
+  let seen : Map[String, Bool] = Map([])
+  while true {
+    if chars[i] == ',' || chars[i] == '}' {
+      self.push_err(
+        "E_YAML_SYNTAX", line_no, i, "expected entry in flow mapping",
+      )
+      return None
+    }
+    let key_start = i
+    guard self.parse_flow_key(line_no, chars, start, key_start)
+      is Some((key_str, colon_idx)) else {
+      return None
+    }
+    let key_span = self.span(line_no, key_start)
+    let val_start = skip_ws(chars, colon_idx + 1)
+    if val_start >= len ||
+      (val_start > colon_idx + 1 && chars[val_start] == '#') {
+      self.push_err(
+        "E_YAML_UNCLOSED_MAPPING", line_no, start, "unclosed flow mapping '{'",
+      )
+      return None
+    }
+    if chars[val_start] == ',' ||
+      chars[val_start] == '}' ||
+      chars[val_start] == ']' {
+      self.push_err(
+        "E_YAML_SYNTAX", line_no, val_start, "expected value in flow mapping",
+      )
+      return None
+    }
+    guard self.parse_flow_value(line_no, chars, val_start, next_depth)
+      is Some((val_node, next_i)) else {
+      return None
+    }
+    if seen.contains(key_str) {
+      self.errors.push({
+        code: "E_YAML_DUPLICATE_KEY",
+        span: key_span,
+        message: "duplicate mapping key '\{key_str}'",
+      })
+    } else {
+      seen[key_str] = true
+      entries.push({
+        key: key_str,
+        key_span,
+        value: val_node.value,
+        value_span: val_node.span,
+      })
+    }
+    i = skip_ws(chars, next_i)
+    if i >= len || (chars[i] == '#' && i > start && is_ws(chars[i - 1])) {
+      self.push_err(
+        "E_YAML_UNCLOSED_MAPPING", line_no, start, "unclosed flow mapping '{'",
+      )
+      return None
+    }
+    if chars[i] == '}' {
+      return Some(
+        ({ value: Mapping(entries), span: self.span(line_no, start), }, i + 1),
+      )
+    }
+    if chars[i] == ',' {
+      let after_comma = i + 1
+      i = skip_ws(chars, after_comma)
+      if i >= len || (i > after_comma && chars[i] == '#') {
+        self.push_err(
+          "E_YAML_UNCLOSED_MAPPING", line_no, start, "unclosed flow mapping '{'",
+        )
+        return None
+      }
+      continue
+    }
+    self.push_err(
+      "E_YAML_SYNTAX", line_no, i, "expected ',' or '}' in flow mapping",
+    )
+    return None
+  }
+  None
+}
+
+///|
 fn Parser::parse_inline_value(
   self : Parser,
   line_no : Int32,
@@ -517,11 +770,13 @@ fn Parser::parse_inline_value(
   depth : Int32,
 ) -> YamlNode? {
   let ch = chars[start]
-  if ch == '[' {
-    guard self.parse_flow_sequence(line_no, chars, start, depth)
-      is Some((node, next_i)) else {
-      return None
+  if ch == '[' || (self.allow_flow_mappings && ch == '{') {
+    let parsed = if ch == '[' {
+      self.parse_flow_sequence(line_no, chars, start, depth)
+    } else {
+      self.parse_flow_mapping(line_no, chars, start, depth)
     }
+    guard parsed is Some((node, next_i)) else { return None }
     if self.check_trailing(line_no, chars, next_i) {
       Some(node)
     } else {
@@ -872,6 +1127,7 @@ pub fn parse_yaml(
   input : String,
   base_line? : Int32,
   base_col? : Int32,
+  allow_flow_mappings? : Bool,
 ) -> Result[YamlNode, Array[YamlError]] {
   let base_line = base_line.unwrap_or(1)
   let base_col = base_col.unwrap_or(1)
@@ -880,6 +1136,7 @@ pub fn parse_yaml(
     pos: 0,
     base_col,
     errors: [],
+    allow_flow_mappings: allow_flow_mappings.unwrap_or(false),
   }
   guard parser.peek_active() is Some((_, top_indent)) else {
     if parser.errors.length() > 0 {

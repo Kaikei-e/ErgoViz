@@ -96,6 +96,7 @@ pub(all) struct CorpusSchema {
   section_level : Int32
   sections_ordered : Bool
   required_sections : Array[Array[String]]
+  from_config : Bool
 }
 pub fn CorpusSchema::default_profile_a() -> Self
 
@@ -124,7 +125,21 @@ pub(all) struct DocumentIR {
   cons_tradeoffs : Array[Block]
   risks : Array[Block]
   adr_refs : Array[String]
+  literal_refs : Array[String]
   audit : AuditSummary
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ExtraField {
+  key : String
+  value : ExtraValue
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ExtraValue {
+  Scalar(String)
+  Items(Array[String])
+  Raw(String)
 }
 
 #derive(Eq, @debug.Debug)
@@ -196,6 +211,7 @@ pub(all) struct Frontmatter {
   tags : Array[String]
   depends_on : Array[String]
   supersedes : Array[String]
+  extra_fields : Array[ExtraField]
 }
 
 #derive(Eq, @debug.Debug)
@@ -206,6 +222,7 @@ pub(all) enum Inline {
   Emphasis(Array[Inline])
   Link(text~ : Array[Inline], url~ : String)
   AdrRef(String)
+  LabeledAdrRef(id~ : String, label~ : String)
 }
 
 #derive(Eq, @debug.Debug)
