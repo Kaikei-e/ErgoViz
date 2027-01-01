@@ -302,15 +302,129 @@ fn clamp_id_width(id_width : Int32) -> Int32 {
 }
 
 ///|
-/// Checks if `chars[i..]` is a closed `[[...]]` DocDag wikilink token.
-/// Returns `Some((close_end, is_valid_id))` where `close_end` is the index
-/// immediately after `]]`.
+priv enum WikilinkKind {
+  Ref(id~ : String, display~ : String)
+  InvalidRef
+  Literal
+}
+
+///|
+fn trim_located_bounds(
+  chars : Array[LocatedChar],
+  start : Int32,
+  end : Int32,
+) -> (Int32, Int32) {
+  let mut s = start
+  while s < end && chars[s].ch.is_whitespace() {
+    s += 1
+  }
+  let mut e = end
+  while e > s && chars[e - 1].ch.is_whitespace() {
+    e -= 1
+  }
+  (s, e)
+}
+
+///|
+fn classify_wikilink(
+  chars : Array[LocatedChar],
+  inner_start : Int32,
+  inner_end : Int32,
+  id_width : Int32,
+  lenient_refs : Bool,
+) -> WikilinkKind {
+  if !lenient_refs {
+    let inner_len = inner_end - inner_start
+    if inner_len == id_width {
+      let mut k = inner_start
+      while k < inner_end {
+        if !is_ascii_digit(chars[k].ch) {
+          return WikilinkKind::InvalidRef
+        }
+        k += 1
+      }
+      let id = slice_to_string(chars, inner_start, inner_end)
+      return WikilinkKind::Ref(id~, display=id)
+    }
+    return WikilinkKind::InvalidRef
+  }
+  let mut pipe_pos : Int32 = -1
+  let mut p = inner_start
+  while p < inner_end {
+    if chars[p].ch == '|' {
+      pipe_pos = p
+      break
+    }
+    p += 1
+  }
+  let (raw_t_start, raw_t_end, raw_l_start, raw_l_end) = if pipe_pos >= 0 {
+    (inner_start, pipe_pos, pipe_pos + 1, inner_end)
+  } else {
+    (inner_start, inner_end, inner_end, inner_end)
+  }
+  let (t_start, t_end) = trim_located_bounds(chars, raw_t_start, raw_t_end)
+  let (l_start, l_end) = trim_located_bounds(chars, raw_l_start, raw_l_end)
+  // Strip any `#section` anchor only when checking the target shape.
+  let mut hash_pos : Int32 = -1
+  let mut h = t_start
+  while h < t_end {
+    if chars[h].ch == '#' {
+      hash_pos = h
+      break
+    }
+    h += 1
+  }
+  let judge_raw_end = if hash_pos >= 0 { hash_pos } else { t_end }
+  let (j_start, j_end) = trim_located_bounds(chars, t_start, judge_raw_end)
+  let mut d_start = j_start
+  if j_end - j_start >= 3 &&
+    (chars[j_start].ch == 'a' || chars[j_start].ch == 'A') &&
+    (chars[j_start + 1].ch == 'd' || chars[j_start + 1].ch == 'D') &&
+    (chars[j_start + 2].ch == 'r' || chars[j_start + 2].ch == 'R') {
+    d_start = j_start + 3
+    if d_start < j_end && chars[d_start].ch == '-' {
+      d_start += 1
+    }
+  }
+  let digit_count = j_end - d_start
+  if digit_count > 0 {
+    let mut all_digits = true
+    let mut k = d_start
+    while k < j_end {
+      if !is_ascii_digit(chars[k].ch) {
+        all_digits = false
+        break
+      }
+      k += 1
+    }
+    if all_digits {
+      if digit_count == id_width {
+        let id = slice_to_string(chars, d_start, j_end)
+        let display = if l_start < l_end {
+          slice_to_string(chars, l_start, l_end)
+        } else {
+          slice_to_string(chars, t_start, t_end)
+        }
+        return WikilinkKind::Ref(id~, display~)
+      } else if digit_count >= 3 {
+        return WikilinkKind::InvalidRef
+      }
+    }
+  }
+  WikilinkKind::Literal
+}
+
+///|
+/// Checks if `chars[i..]` is a closed `[[...]]` DocDag wikilink token and
+/// classifies it. Returns `Some((close_end, kind))` where `close_end` is the
+/// index immediately after `]]`.
 fn match_wikilink(
   chars : Array[LocatedChar],
   i : Int32,
   end : Int32,
   id_width : Int32,
-) -> (Int32, Bool)? {
+  lenient_refs : Bool,
+) -> (Int32, WikilinkKind)? {
   if i + 3 >= end || chars[i].ch != '[' || chars[i + 1].ch != '[' {
     return None
   }
@@ -318,19 +432,9 @@ fn match_wikilink(
   while j < end {
     let ch = chars[j].ch
     if ch == ']' && j + 1 < end && chars[j + 1].ch == ']' {
-      let inner_len = j - (i + 2)
-      let mut valid = inner_len == id_width
-      if valid {
-        let mut k = i + 2
-        while k < j {
-          if !is_ascii_digit(chars[k].ch) {
-            valid = false
-            break
-          }
-          k += 1
-        }
-      }
-      return Some((j + 2, valid))
+      return Some(
+        (j + 2, classify_wikilink(chars, i + 2, j, id_width, lenient_refs)),
+      )
     }
     if ch == '[' || ch == ']' || ch == '\n' || ch == '`' {
       return None
@@ -571,7 +675,9 @@ fn parse_inlines_located(
   allow_links : Bool,
   refs : Array[String],
   invalid_refs : Array[InvalidAdrRef],
+  literal_refs : Array[String],
   id_width : Int32,
+  lenient_refs : Bool,
 ) -> Array[@ir.Inline] {
   let out : Array[@ir.Inline] = []
   let text_buf = StringBuilder()
@@ -634,21 +740,31 @@ fn parse_inlines_located(
       i + 1 < end &&
       chars[i + 1].ch == '[' &&
       i + 3 <= last_close_bracket {
-      match match_wikilink(chars, i, end, id_width) {
-        Some((close_end, true)) => {
+      match match_wikilink(chars, i, end, id_width, lenient_refs) {
+        Some((close_end, WikilinkKind::Ref(id~, display~))) => {
           flush_text(text_buf, out)
-          let id = slice_to_string(chars, i + 2, close_end - 2)
           refs.push(id)
-          out.push(@ir.Inline::AdrRef(id))
+          if display == id {
+            out.push(@ir.Inline::AdrRef(id))
+          } else {
+            out.push(@ir.Inline::LabeledAdrRef(id~, label=display))
+          }
           i = close_end
           continue
         }
-        Some((close_end, false)) => {
+        Some((close_end, WikilinkKind::InvalidRef)) => {
           let raw = slice_to_string(chars, i, close_end)
           invalid_refs.push({
             raw,
             span: { line: chars[i].line, col: chars[i].col, },
           })
+          text_buf.write_string(raw)
+          i = close_end
+          continue
+        }
+        Some((close_end, WikilinkKind::Literal)) => {
+          let raw = slice_to_string(chars, i, close_end)
+          literal_refs.push(raw)
           text_buf.write_string(raw)
           i = close_end
           continue
@@ -675,7 +791,9 @@ fn parse_inlines_located(
             false,
             refs,
             invalid_refs,
+            literal_refs,
             id_width,
+            lenient_refs,
           )
           out.push(@ir.Inline::Link(text=label, url~))
           i = close_paren + 1
@@ -721,7 +839,9 @@ fn parse_inlines_located(
                 allow_links,
                 refs,
                 invalid_refs,
+                literal_refs,
                 id_width,
+                lenient_refs,
               )
               out.push(@ir.Inline::Strong([@ir.Inline::Emphasis(inner)]))
               i = after_close
@@ -757,7 +877,9 @@ fn parse_inlines_located(
                         allow_links,
                         refs,
                         invalid_refs,
+                        literal_refs,
                         id_width,
+                        lenient_refs,
                       )
                       out.push(@ir.Inline::Emphasis(inner))
                       i = after_close
@@ -792,7 +914,9 @@ fn parse_inlines_located(
                         allow_links,
                         refs,
                         invalid_refs,
+                        literal_refs,
                         id_width,
+                        lenient_refs,
                       )
                       out.push(@ir.Inline::Strong(inner))
                       i = after_close
@@ -827,7 +951,9 @@ fn parse_inlines_located(
                         allow_links,
                         refs,
                         invalid_refs,
+                        literal_refs,
                         id_width,
+                        lenient_refs,
                       )
                       out.push(@ir.Inline::Emphasis(inner))
                       i = after_close
@@ -862,7 +988,9 @@ fn parse_inlines_located(
                   allow_links,
                   refs,
                   invalid_refs,
+                  literal_refs,
                   id_width,
+                  lenient_refs,
                 )
                 out.push(@ir.Inline::Strong(inner))
                 i = after_close
@@ -891,7 +1019,9 @@ fn parse_inlines_located(
                   allow_links,
                   refs,
                   invalid_refs,
+                  literal_refs,
                   id_width,
+                  lenient_refs,
                 )
                 out.push(@ir.Inline::Emphasis(inner))
                 i = after_close
@@ -929,7 +1059,9 @@ fn parse_inlines_root(
   chars : Array[LocatedChar],
   refs : Array[String],
   invalid_refs : Array[InvalidAdrRef],
+  literal_refs : Array[String],
   id_width : Int32,
+  lenient_refs : Bool,
 ) -> Array[@ir.Inline] {
   if chars.is_empty() {
     return []
@@ -944,7 +1076,9 @@ fn parse_inlines_root(
     true,
     refs,
     invalid_refs,
+    literal_refs,
     id_width,
+    lenient_refs,
   )
 }
 
@@ -958,11 +1092,13 @@ pub fn parse_inlines(
   id_width~ : Int32 = 6,
   lenient_refs~ : Bool = false,
 ) -> (Array[@ir.Inline], Array[String], Array[InvalidAdrRef]) {
-  ignore(lenient_refs)
   let effective_width = clamp_id_width(id_width)
   let chars = string_to_located(text, line, base_col)
   let refs : Array[String] = []
   let invalid_refs : Array[InvalidAdrRef] = []
-  let inlines = parse_inlines_root(chars, refs, invalid_refs, effective_width)
+  let literal_refs : Array[String] = []
+  let inlines = parse_inlines_root(
+    chars, refs, invalid_refs, literal_refs, effective_width, lenient_refs,
+  )
   (inlines, refs, invalid_refs)
 }

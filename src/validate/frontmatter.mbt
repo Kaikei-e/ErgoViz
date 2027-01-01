@@ -463,10 +463,172 @@ fn missing_field_diag_code(field_name : String) -> String {
 }
 
 ///|
+fn split_fm_lines(fm_text : String) -> Array[String] {
+  let lines : Array[String] = []
+  let buf = StringBuilder()
+  for ch in fm_text {
+    if ch == '\n' {
+      lines.push(buf.to_string())
+      buf.reset()
+    } else {
+      buf.write_char(ch)
+    }
+  }
+  lines.push(buf.to_string())
+  lines
+}
+
+///|
+fn is_blank_or_comment_line(line : String) -> Bool {
+  for ch in line {
+    if ch == ' ' || ch == '\t' {
+      continue
+    }
+    return ch == '#'
+  }
+  true
+}
+
+///|
+fn slice_inline_raw(line : String, start_col : Int32) -> String {
+  let chars = string_to_chars(line)
+  let len = chars.length()
+  let start = if start_col > 1 { start_col - 1 } else { 0 }
+  if start >= len {
+    return ""
+  }
+  let mut end = len
+  while end > start && is_yaml_ws(chars[end - 1]) {
+    end -= 1
+  }
+  let buf = StringBuilder()
+  for i = start; i < end; i = i + 1 {
+    buf.write_char(chars[i])
+  }
+  buf.to_string()
+}
+
+///|
+fn slice_raw_value(
+  kv : @yaml.YamlKeyValue,
+  next_key_line : Int32?,
+  fm_lines : Array[String],
+) -> String {
+  let line_count = fm_lines.length()
+  // Frontmatter YAML spans start at base_line=2 (after the opening '---').
+  if kv.value_span.line == kv.key_span.line {
+    let idx = kv.value_span.line - 2
+    if idx < 0 || idx >= line_count {
+      return ""
+    }
+    return slice_inline_raw(fm_lines[idx], kv.value_span.col)
+  }
+  let mut start = kv.value_span.line - 2
+  if start < 0 {
+    start = 0
+  }
+  let mut end = match next_key_line {
+    Some(line_no) => line_no - 2
+    None => line_count
+  }
+  if end > line_count {
+    end = line_count
+  }
+  while start < end && is_blank_or_comment_line(fm_lines[start]) {
+    start += 1
+  }
+  while end > start && is_blank_or_comment_line(fm_lines[end - 1]) {
+    end -= 1
+  }
+  join_lines(fm_lines, start, end)
+}
+
+///|
+fn extract_trimmed_scalar_list(val : @yaml.YamlValue) -> Array[String]? {
+  match val {
+    @yaml.YamlValue::Sequence(items) => {
+      let out : Array[String] = []
+      for item in items {
+        match item.value {
+          @yaml.YamlValue::Scalar(s) => {
+            let trimmed = trim_ws(s)
+            if !trimmed.is_empty() {
+              out.push(trimmed)
+            }
+          }
+          _ => return None
+        }
+      }
+      Some(out)
+    }
+    _ => None
+  }
+}
+
+///|
+fn extract_raw_scalar_list(items : Array[@yaml.YamlNode]) -> Array[String]? {
+  let out : Array[String] = []
+  for item in items {
+    match item.value {
+      @yaml.YamlValue::Scalar(s) => out.push(s)
+      _ => return None
+    }
+  }
+  Some(out)
+}
+
+///|
+fn to_extra_value(
+  kv : @yaml.YamlKeyValue,
+  next_key_line : Int32?,
+  fm_lines : Array[String],
+) -> @ir.ExtraValue {
+  match kv.value {
+    @yaml.YamlValue::Scalar(s) => @ir.ExtraValue::Scalar(s)
+    @yaml.YamlValue::Sequence(items) =>
+      match extract_raw_scalar_list(items) {
+        Some(strs) => @ir.ExtraValue::Items(strs)
+        None =>
+          @ir.ExtraValue::Raw(slice_raw_value(kv, next_key_line, fm_lines))
+      }
+    @yaml.YamlValue::Mapping(_) =>
+      @ir.ExtraValue::Raw(slice_raw_value(kv, next_key_line, fm_lines))
+  }
+}
+
+///|
+priv enum UntypedRoute {
+  Components(Array[String])
+  Tags(Array[String])
+  Extra(@ir.ExtraField)
+}
+
+///|
+fn route_untyped_field(
+  kv : @yaml.YamlKeyValue,
+  next_key_line : Int32?,
+  fm_lines : Array[String],
+) -> UntypedRoute {
+  if kv.key == "affected_components" {
+    match extract_trimmed_scalar_list(kv.value) {
+      Some(vals) => return Components(vals)
+      None => ()
+    }
+  } else if kv.key == "tags" {
+    match extract_trimmed_scalar_list(kv.value) {
+      Some(vals) => return Tags(vals)
+      None => ()
+    }
+  }
+  Extra({ key: kv.key, value: to_extra_value(kv, next_key_line, fm_lines), })
+}
+
+///|
 fn validate_declared_field(
   spec : @ir.FieldSpec,
   val : @yaml.YamlValue,
   val_span : @yaml.YamlSpan,
+  from_config : Bool,
   diags : Array[@ir.Diagnostic],
 ) -> Array[String] {
   let code = invalid_field_diag_code(spec.name)
@@ -508,6 +670,39 @@ fn validate_declared_field(
                 "Frontmatter '\{spec.name}' entries must be scalar strings",
               )
           }
+        }
+      }
+      @yaml.YamlValue::Scalar(s) if from_config => {
+        let trimmed = trim_ws(s)
+        if trimmed.is_empty() {
+          if spec.required {
+            push_plane1(
+              diags,
+              code,
+              val_span.line,
+              val_span.col,
+              "Frontmatter '\{spec.name}' must be a list of strings",
+            )
+          } else if spec.min_items > 0 {
+            push_plane1(
+              diags,
+              code,
+              val_span.line,
+              val_span.col,
+              "Frontmatter '\{spec.name}' must contain at least \{spec.min_items} non-empty entries",
+            )
+          }
+        } else {
+          if 1 < spec.min_items {
+            push_plane1(
+              diags,
+              code,
+              val_span.line,
+              val_span.col,
+              "Frontmatter '\{spec.name}' must contain at least \{spec.min_items} non-empty entries",
+            )
+          }
+          values.push(trimmed)
         }
       }
       _ =>
@@ -604,12 +799,19 @@ fn validate_frontmatter(
   let mut status_opt : @ir.AdrStatus? = None
   let mut has_status = false
   let seen_fields : Map[String, Bool] = Map([])
+  let fm_lines = if schema.from_config { split_fm_lines(fm_text) } else { [] }
   let mut affected_components : Array[String] = []
   let mut tags : Array[String] = []
   let mut depends_on : Array[String] = []
   let mut supersedes : Array[String] = []
+  let extra_fields : Array[@ir.ExtraField] = []
 
-  for kv in kvs {
+  for idx, kv in kvs {
+    let next_key_line : Int32? = if idx + 1 < kvs.length() {
+      Some(kvs[idx + 1].key_span.line)
+    } else {
+      None
+    }
     match kv.key {
       "title" => {
         has_title = true
@@ -705,31 +907,59 @@ fn validate_frontmatter(
             depends_on = edges
           } else if key == "supersedes" {
             supersedes = edges
+          } else if schema.from_config {
+            extra_fields.push({ key, value: @ir.ExtraValue::Items(edges), })
           }
         } else {
-          match field_spec_map.get(key) {
+          let is_untyped = match field_spec_map.get(key) {
             Some(spec) => {
               seen_fields[key] = true
-              let vals = validate_declared_field(
-                spec,
-                kv.value,
-                kv.value_span,
-                diags,
-              )
-              if key == "affected_components" {
-                affected_components = vals
-              } else if key == "tags" {
-                tags = vals
+              let vals = if !schema.from_config || spec.is_list || spec.required {
+                validate_declared_field(
+                  spec,
+                  kv.value,
+                  kv.value_span,
+                  schema.from_config,
+                  diags,
+                )
+              } else {
+                []
               }
+              let is_typed = !schema.from_config || spec.is_list
+              if is_typed {
+                match key {
+                  "affected_components" => affected_components = vals
+                  "tags" => tags = vals
+                  _ =>
+                    if schema.from_config {
+                      extra_fields.push({
+                        key,
+                        value: @ir.ExtraValue::Items(vals),
+                      })
+                    }
+                }
+              }
+              !is_typed
             }
-            None =>
-              push_plane1(
-                diags,
-                "E_FM_UNKNOWN_KEY",
-                kv.key_span.line,
-                kv.key_span.col,
-                "Unknown frontmatter key '\{key}'",
-              )
+            None => {
+              if !schema.from_config {
+                push_plane1(
+                  diags,
+                  "E_FM_UNKNOWN_KEY",
+                  kv.key_span.line,
+                  kv.key_span.col,
+                  "Unknown frontmatter key '\{key}'",
+                )
+              }
+              schema.from_config
+            }
+          }
+          if is_untyped {
+            match route_untyped_field(kv, next_key_line, fm_lines) {
+              Components(vals) => affected_components = vals
+              Tags(vals) => tags = vals
+              Extra(field) => extra_fields.push(field)
+            }
           }
         }
     }
@@ -795,7 +1025,7 @@ fn validate_frontmatter(
         tags,
         depends_on,
         supersedes,
-        extra_fields: [],
+        extra_fields,
       })
     _ => None
   }

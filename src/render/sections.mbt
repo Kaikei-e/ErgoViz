@@ -571,6 +571,54 @@ fn render_sections(
 }
 
 ///|
+fn render_other_frontmatter(
+  buf : StringBuilder,
+  extra_fields : Array[@ir.ExtraField],
+) -> Unit {
+  if extra_fields.is_empty() {
+    return
+  }
+  buf.write_string(
+    "<section class=\"ev-section\"><h2 class=\"ev-section-title\" id=\"ev-other-frontmatter\">Other frontmatter</h2><ul class=\"ev-list ev-lead-list\">",
+  )
+  for field in extra_fields {
+    buf.write_string(
+      "<li class=\"ev-lead-row\"><div class=\"ev-lead-key\"><strong>",
+    )
+    write_escaped_text(buf, field.key)
+    buf.write_string("</strong></div><div class=\"ev-lead-val\">")
+    match field.value {
+      @ir.ExtraValue::Scalar(s) =>
+        if !s.is_empty() {
+          buf.write_string("<p class=\"ev-paragraph\">")
+          write_escaped_text(buf, s)
+          buf.write_string("</p>")
+        }
+      @ir.ExtraValue::Items(items) =>
+        if !items.is_empty() {
+          buf.write_string("<p class=\"ev-paragraph\">")
+          for i, item in items {
+            if i > 0 {
+              buf.write_string(", ")
+            }
+            buf.write_string("<code class=\"ev-inline-code\">")
+            write_escaped_text(buf, item)
+            buf.write_string("</code>")
+          }
+          buf.write_string("</p>")
+        }
+      @ir.ExtraValue::Raw(s) => {
+        buf.write_string("<pre class=\"ev-code-block\"><code>")
+        write_escaped_text(buf, s)
+        buf.write_string("</code></pre>")
+      }
+    }
+    buf.write_string("</div></li>")
+  }
+  buf.write_string("</ul></section>")
+}
+
+///|
 fn render_footer(buf : StringBuilder, tags : Array[String]) -> Unit {
   if tags.is_empty() {
     return

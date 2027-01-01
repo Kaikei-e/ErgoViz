@@ -1022,7 +1022,13 @@ pub fn parse_docdag_schema(
   }
 
   let filtered = join_lines(filtered_lines, 0, filtered_lines.length())
-  let root = match @yaml.parse_yaml(filtered, base_line=1, base_col=1) {
+  let root = match
+    @yaml.parse_yaml(
+      filtered,
+      base_line=1,
+      base_col=1,
+      allow_flow_mappings=true,
+    ) {
     Err(errs) => {
       for err in errs {
         push_unique_plane1(
@@ -1249,6 +1255,6 @@ pub fn parse_docdag_schema(
     section_level,
     sections_ordered,
     required_sections,
-    from_config: false,
+    from_config: true,
   })
 }

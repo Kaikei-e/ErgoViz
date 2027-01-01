@@ -1936,3 +1936,38 @@ test "compile_with_config escapes </style><script> XSS in extra frontmatter keys
     contains_str(body, "&lt;/style&gt;&lt;script&gt;alert(5)&lt;/script&gt;"),
   )
 }
+
+///|
+test "compile_with_config keeps a labelled reference in a bold lead when the label has full-width spaces" {
+  let doc =
+    #|---
+    #|title: Full-width spaces in a label
+    #|date: 2026-06-15
+    #|status: proposed
+    #|affected_components: [compiler]
+    #|---
+    #|## Status
+    #|Proposed.
+    #|## Context
+    #|- **[[000002|　Core　]]**: details
+    #|- **Other**: more
+    #|## Decision
+    #|Dec.
+    #|## Consequences
+    #|Cons.
+    #|
+  match
+    @compiler.compile_with_config(
+      doc,
+      ergoviz_config_yaml(),
+      @ir.RenderOptions::default(),
+    ) {
+    Ok(html) =>
+      assert_true(
+        contains_str(
+          html, "<strong><a class=\"ev-adr-ref\" href=\"#ev-ref-000002\">Core</a></strong>",
+        ),
+      )
+    Err(diags) => fail("unexpected error: " + @ir.diagnostics_to_json(diags))
+  }
+}

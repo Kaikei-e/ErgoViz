@@ -1011,6 +1011,7 @@ pub fn parse_and_validate_with_schema(
     body,
     base_line=body_start_line,
     id_width~,
+    lenient_refs=schema.from_config,
   )
   match parsed.unclosed_fence {
     Some(span) =>

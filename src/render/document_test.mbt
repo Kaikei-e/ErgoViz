@@ -2405,3 +2405,15 @@ test "document header excerpts keep brackets for literal_refs and drop brackets 
     ),
   )
 }
+
+///|
+test "document header excerpt with many distinct literal tokens stays linear" {
+  let tokens = Array::makei(100_000, fn(i) { "[[x\{i}]]" })
+  let doc = {
+    ..minimal_doc(unknown_items=[tokens.join(" ")]),
+    literal_refs: tokens,
+  }
+  let html = @render.render_html(doc, @ir.RenderOptions::default())
+  assert_true(html.contains("[[x0]] [[x1]]"))
+  assert_true(html.contains("[[x99998]] [[x99999]]</span>"))
+}

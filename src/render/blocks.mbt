@@ -67,6 +67,7 @@ priv struct AnchorContext {
 priv struct RenderState {
   mut next_svg_id : Int32
   related_ids : Map[String, Bool]
+  literal_ref_set : Map[String, Bool]
   compare_buckets : Map[String, Array[(Int32, @ir.CompareBlock)]]
   emitted_compares : Array[Bool]
   weak_counts : Map[Int32, Int32]
@@ -83,6 +84,10 @@ fn RenderState::new(
   let related_ids : Map[String, Bool] = Map([])
   for row in related_rows {
     related_ids[row.id] = true
+  }
+  let literal_ref_set : Map[String, Bool] = Map([])
+  for token in doc.literal_refs {
+    literal_ref_set[token] = true
   }
   let compare_buckets : Map[String, Array[(Int32, @ir.CompareBlock)]] = Map([])
   for idx, cmp in doc.compares {
@@ -115,6 +120,7 @@ fn RenderState::new(
   {
     next_svg_id: 1,
     related_ids,
+    literal_ref_set,
     compare_buckets,
     emitted_compares,
     weak_counts,

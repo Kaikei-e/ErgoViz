@@ -2005,3 +2005,28 @@ test "parse_markdown default lenient_refs=false keeps legacy invalid_adr_refs an
   ])
   assert_eq(inlines, [@ir.Inline::Text("[[PM-2026-009]] and [[000001|x]]")])
 }
+
+///|
+test "parse_markdown lenient_refs trims full-width and no-break spaces around target and label" {
+  let body = "[[\u{3000}000001\u{3000}]] [[000002|\u{3000}Core\u{00A0}]] [[000003|\u{3000}]] [[ADR-000004\u{3000}#Decision]]"
+  let parsed = @markdown.parse_markdown(body, lenient_refs=true)
+  assert_eq(parsed.adr_refs, ["000001", "000002", "000003", "000004"])
+  assert_eq(parsed.literal_refs, [])
+  assert_eq(parsed.blocks, [
+    @markdown.RawBlock::Paragraph(
+      inlines=[
+        @ir.Inline::AdrRef("000001"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(id="000002", label="Core"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::AdrRef("000003"),
+        @ir.Inline::Text(" "),
+        @ir.Inline::LabeledAdrRef(
+          id="000004",
+          label="ADR-000004\u{3000}#Decision",
+        ),
+      ],
+      span={ line: 1, col: 1, },
+    ),
+  ])
+}

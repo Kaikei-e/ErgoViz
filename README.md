@@ -121,7 +121,7 @@ In `Context` and `Evidence`, list items that start with an Unknowns word are col
 
 **Alternatives.** Start each option with a bold name. It is marked as rejected or adopted only if you say so, either in the name, as in `**Redis (rejected)**:`, or as the first word of the reason. The words are `rejected`, `adopted`, `chosen`, `却下`, `棄却`, `不採用`, and `採用`.
 
-**References.** Write `[[000012]]` to mention another ADR. The page lists every mentioned ADR in one table.
+**References.** Write `[[000012]]` to mention another ADR. The page lists every mentioned ADR in one table. With a `docdag.yaml`, [more ways to write a reference](#other-adr-formats) are accepted.
 
 <details>
 <summary>Section names in Japanese, and other details</summary>
@@ -144,7 +144,7 @@ In `Context` and `Evidence`, list items that start with an Unknowns word are col
 - `-`, `none`, `n/a`, and `なし` count as "nothing recorded".
 - Lists whose items start with a bold name are laid out in two columns when every name is short enough.
 - Tables work inside list items.
-- Frontmatter and `ev-*` blocks use a strict subset of YAML: no anchors, aliases, tags, inline mappings, tabs, or guessed types.
+- Frontmatter and `ev-*` blocks use a strict subset of YAML: no anchors, aliases, tags, inline mappings, multi-line strings, tabs, or guessed types.
 
 </details>
 
@@ -306,19 +306,27 @@ cat docdag.yaml fixtures/readme-sample-adr.md | wasmtime run --preload ergoviz="
 
 ### Other ADR formats
 
-If your repository uses other section names, statuses, or ID lengths, pass its `docdag.yaml`. ErgoViz then checks ADRs against that file's `id_width`, `status_values`, `fields`, `edges`, and `sections`.
+If your repository uses other section names, statuses, ID lengths, or frontmatter keys, pass its `docdag.yaml`. ErgoViz then checks ADRs against that file's `id_width`, `status_values`, `fields`, `edges`, and `sections`.
 
-ErgoViz is stricter than DocDag about this file in two ways:
+With a `docdag.yaml`, ErgoViz also accepts:
 
-- Under `fields` and `edges`, inline mappings such as `date: {required: true}` are rejected. Write each key on its own line.
-- If the file has `fields`, list every extra frontmatter key your ADRs use there, with `type: list` for lists. Otherwise the key is an error.
+- **Other frontmatter keys.** A key that ErgoViz has no place for is shown as written, in an `Other frontmatter` section at the end of the page. Look there if something is missing from the header: a misspelled `supercedes` is kept, but not read as `supersedes`.
+- **References with a prefix, a heading, or a label.** `[[ADR-000012]]`, `[[000012#Decision]]`, and `[[000012|Session storage]]` all refer to ADR 000012. Inside a table, write the `|` as `\|`.
+- **Links to other documents.** A target that is not an ADR ID, such as `[[PM-2026-009]]`, stays in the text with its brackets.
+
+Some things that DocDag accepts are still errors:
+
+- A reference with the wrong number of digits, such as `[[0012]]` in a repository with six-digit IDs.
+- Text between the title and the first section.
+- In the frontmatter, an inline mapping such as `{name: Aoi}`, or a string that spans several lines.
+- In `docdag.yaml`, an inline mapping that spans several lines or ends with a comma. On one line, as in `date: {required: true}`, it is fine.
 
 ## Technical reference
 
 <details>
 <summary>How the page is laid out</summary>
 
-- Sections appear in this order: `Decision`, `Alternatives`, `Consequences`, `Context`, `Evidence`, other headings, `Status`, `Related ADRs`. For an ADR that is no longer in force, `Status` comes first.
+- Sections appear in this order: `Decision`, `Alternatives`, `Consequences`, `Context`, `Evidence`, other headings, `Status`, `Related ADRs`, `Other frontmatter`. For an ADR that is no longer in force, `Status` comes first.
 - `Status` and `Date` sections that only repeat the frontmatter are left out, because the header already shows them.
 - The section index stays in view on wide screens. Browsers that support `:target-current` highlight the current section; others show the same links without the highlight.
 - The header lists up to three revisit conditions and three unknowns, with the number of any others.
