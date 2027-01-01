@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
 Repositories can pass the `docdag.yaml` they already use with DocDag. Output
-without a `docdag.yaml` is unchanged.
+without a `docdag.yaml` and the Core WASM ABI are unchanged.
 
 ### Added
 
@@ -124,6 +126,7 @@ single-ADR compiler for DocDag, implemented in MoonBit (`--target wasm`).
   ADR graph checks, harness lint, MoonBit compiler verification, and tagged
   releases (`moon.mod` version is the single source of truth).
 
+[0.4.0]: https://github.com/Kaikei-e/ErgoViz/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Kaikei-e/ErgoViz/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Kaikei-e/ErgoViz/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Kaikei-e/ErgoViz/releases/tag/v0.1.0
